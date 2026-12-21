@@ -308,7 +308,10 @@ public class ReadList<T> implements List<T>, ReadContainer<List<T>> {
                                                                 + " "
                                                                 + v);
                                             }
-                                            return Map.entry(
+                                            // a key or value can be null (a JFR field without a
+                                            // value);
+                                            // Map.entry rejects null
+                                            return new java.util.AbstractMap.SimpleImmutableEntry<>(
                                                     ((Map<?, ?>) v).get("key"),
                                                     ((Map<?, ?>) v).get("value"));
                                         })

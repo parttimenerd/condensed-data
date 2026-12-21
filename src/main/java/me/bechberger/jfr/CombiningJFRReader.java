@@ -238,16 +238,23 @@ public class CombiningJFRReader implements JFRReader {
         var uniqueReaders = new ArrayList<ReaderAndReadEvents>();
         for (var reader : sorted) {
             reader.reader().readTillFirstEvent();
+            // files condensed from parts of the same JFR chunk share start time and configuration
+            // but hold different events: only a file that also starts with the same event is a
+            // duplicate
             var key =
                     reader.reader().getUniverse().getStartTimeNanos()
                             + ":"
-                            + reader.startMessage().generatorConfiguration();
+                            + reader.startMessage().generatorConfiguration()
+                            + ":"
+                            + (reader.alreadyReadEvents().isEmpty()
+                                    ? ""
+                                    : reader.alreadyReadEvents().get(0).toString());
             if (seen.add(key)) {
                 uniqueReaders.add(reader);
             } else {
                 System.err.println(
-                        "Warning: Multiple files with the same start time and configuration, only"
-                                + " using the first one");
+                        "Warning: Multiple files with the same start time, configuration and first"
+                                + " event, only using the first one");
             }
         }
         return uniqueReaders;
