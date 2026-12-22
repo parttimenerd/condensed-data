@@ -683,6 +683,12 @@
                     <version>9.1.2</version>
                     <scope>test</scope>
                 </dependency>
+                <dependency>
+                    <groupId>org.openjdk.jmc</groupId>
+                    <artifactId>flightrecorder.rules.jdk</artifactId>
+                    <version>9.1.2</version>
+                    <scope>test</scope>
+                </dependency>
             </dependencies>
         </profile>
     </profiles>

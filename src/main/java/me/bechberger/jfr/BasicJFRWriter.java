@@ -402,7 +402,8 @@ public class BasicJFRWriter {
         // a ValueDescriptor field reference, so we store null/empty for all three slots. The JSON
         // array shape is kept for symmetry with getEventDescription, but inflate will skip label
         // and description attachment when both are null/empty.
-        var description = getTypeDescription(null, null, List.of());
+        var description =
+                getTypeDescription(null, null, List.of(), inlineStructTypes.contains(name));
         return new StructType<>(id, name, description, fields, members -> members);
     }
 
@@ -885,6 +886,18 @@ public class BasicJFRWriter {
      */
     String getTypeDescription(
             String label, String description, List<AnnotationElement> annotationElements) {
+        return getTypeDescription(label, description, annotationElements, false);
+    }
+
+    /**
+     * As {@link #getTypeDescription(String, String, List)}, with a fourth element {@code true} for
+     * a struct type written inline (see {@link #isInlineStructDescription(String)})
+     */
+    String getTypeDescription(
+            String label,
+            String description,
+            List<AnnotationElement> annotationElements,
+            boolean inline) {
         var arr = new ArrayList<>();
         arr.add(label);
         arr.add(description);
@@ -899,7 +912,26 @@ public class BasicJFRWriter {
                                 })
                         .collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         arr.add(annotations);
+        if (inline) {
+            arr.add(true);
+        }
         return PrettyPrinter.compactPrint(arr);
+    }
+
+    /**
+     * Is the type description one of a struct type that the source recording wrote inline instead
+     * of into a constant pool?
+     */
+    public static boolean isInlineStructDescription(@Nullable String description) {
+        if (description == null || !description.endsWith(",true]")) {
+            return false;
+        }
+        try {
+            var arr = Util.asList(JSONParser.parse(description));
+            return arr.size() > 3 && Boolean.TRUE.equals(arr.get(3));
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
     }
 
     /**
@@ -1133,6 +1165,20 @@ public class BasicJFRWriter {
         universe.setGmtOffsetMillis(gmtOffsetMillis);
     }
 
+    /** Struct types that the source recording writes inline, see {@link #setInlineStructTypes} */
+    private Set<String> inlineStructTypes = Set.of();
+
+    /**
+     * Sets the struct types that the source recording writes inline instead of into a constant pool
+     * (e.g. {@code jdk.types.MetaspaceSizes}), as read by {@link #readChunkInlineStructTypes(Path)}
+     * or {@link #currentJVMInlineStructTypes()}. Their condensed type is marked, so inflate writes
+     * them inline too: JMC only exposes inline structs as attributes like {@code metaspace:used}.
+     * Must be called before the first event.
+     */
+    public void setInlineStructTypes(Set<String> inlineStructTypes) {
+        this.inlineStructTypes = Set.copyOf(inlineStructTypes);
+    }
+
     public void processEvent(RecordedEvent event) {
         if (ignoreEvent(event)) {
             return;
@@ -1243,6 +1289,147 @@ public class BasicJFRWriter {
         } catch (RuntimeException | java.io.IOException e) {
             return Universe.GMT_OFFSET_UNSET;
         }
+    }
+
+    /**
+     * Reads the struct types that the JFR file writes inline instead of into a constant pool, from
+     * the metadata of its first chunk: the types of the fields without the {@code constantPool}
+     * attribute (e.g. {@code jdk.types.MetaspaceSizes}, {@code jdk.types.VirtualSpace}). Returns an
+     * empty set if the metadata can't be read.
+     */
+    public static Set<String> readChunkInlineStructTypes(Path jfrFile) {
+        try (var raf = new java.io.RandomAccessFile(jfrFile.toFile(), "r")) {
+            byte[] header = new byte[32];
+            if (raf.length() < 32) {
+                return Set.of();
+            }
+            raf.readFully(header);
+            if (header[0] != 'F' || header[1] != 'L' || header[2] != 'R' || header[3] != 0) {
+                return Set.of();
+            }
+            long metaOff = readLongRaw(header, 24);
+            if (metaOff <= 0 || metaOff >= raf.length()) {
+                return Set.of();
+            }
+            raf.seek(metaOff);
+            byte[] sizeBytes = new byte[(int) Math.min(10, raf.length() - metaOff)];
+            raf.readFully(sizeBytes);
+            long size = readVarLong(sizeBytes, new long[] {0});
+            if (size <= 0 || metaOff + size > raf.length() || size > Integer.MAX_VALUE) {
+                return Set.of();
+            }
+            byte[] data = new byte[(int) size];
+            raf.seek(metaOff);
+            raf.readFully(data);
+            return inlineStructTypesFromMetadata(data);
+        } catch (RuntimeException | IOException e) {
+            return Set.of();
+        }
+    }
+
+    /**
+     * See {@link #readChunkInlineStructTypes(Path)}, {@code data} starts with the metadata event
+     */
+    static Set<String> inlineStructTypesFromMetadata(byte[] data) throws IOException {
+        long[] cursor = {0};
+        readVarLong(data, cursor); // event size
+        readVarLong(data, cursor); // event type id (0 = metadata)
+        readVarLong(data, cursor); // startTime
+        readVarLong(data, cursor); // duration
+        readVarLong(data, cursor); // metadataId
+        long stringCount = readVarLong(data, cursor);
+        if (stringCount < 0 || stringCount > data.length) {
+            return Set.of();
+        }
+        String[] strings = new String[(int) stringCount];
+        for (int i = 0; i < stringCount; i++) {
+            strings[i] = readMetadataString(data, cursor);
+        }
+        Map<String, String> classNames = new HashMap<>();
+        Set<String> inlineIds = new HashSet<>();
+        Set<String> pooledIds = new HashSet<>();
+        collectFieldClasses(data, cursor, strings, classNames, inlineIds, pooledIds);
+        Set<String> result = new HashSet<>();
+        for (String id : inlineIds) {
+            String name = classNames.get(id);
+            if (name != null && !pooledIds.contains(id) && !name.equals("java.lang.String")) {
+                result.add(name);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * Walks the metadata element tree: {@code class} elements map their {@code id} to their {@code
+     * name}, {@code field} elements reference the {@code class} id of their type and carry {@code
+     * constantPool="true"} if the value is a constant pool reference.
+     */
+    private static void collectFieldClasses(
+            byte[] data,
+            long[] cursor,
+            String[] strings,
+            Map<String, String> classNames,
+            Set<String> inlineIds,
+            Set<String> pooledIds) {
+        String element = metadataString(strings, readVarLong(data, cursor));
+        long attrCount = readVarLong(data, cursor);
+        Map<String, String> attributes = new HashMap<>();
+        for (long i = 0; i < attrCount; i++) {
+            String key = metadataString(strings, readVarLong(data, cursor));
+            String value = metadataString(strings, readVarLong(data, cursor));
+            if (key != null) {
+                attributes.put(key, value);
+            }
+        }
+        if ("class".equals(element) && attributes.get("id") != null) {
+            classNames.put(attributes.get("id"), attributes.get("name"));
+        } else if ("field".equals(element) && attributes.get("class") != null) {
+            ("true".equals(attributes.get("constantPool")) ? pooledIds : inlineIds)
+                    .add(attributes.get("class"));
+        }
+        long childCount = readVarLong(data, cursor);
+        for (long i = 0; i < childCount; i++) {
+            collectFieldClasses(data, cursor, strings, classNames, inlineIds, pooledIds);
+        }
+    }
+
+    private static @Nullable String metadataString(String[] strings, long index) {
+        return index >= 0 && index < strings.length ? strings[(int) index] : null;
+    }
+
+    private static volatile @Nullable Set<String> currentJVMInlineStructTypes;
+
+    /**
+     * The struct types this JVM's JFR writes inline (see {@link
+     * #readChunkInlineStructTypes(Path)}), for recordings without a file, like a {@code
+     * RecordingStream}: read from a short, empty recording, once.
+     */
+    public static Set<String> currentJVMInlineStructTypes() {
+        var result = currentJVMInlineStructTypes;
+        if (result != null) {
+            return result;
+        }
+        Path tmp = null;
+        try (var recording = new jdk.jfr.Recording()) {
+            tmp = java.nio.file.Files.createTempFile("cjfr-metadata", ".jfr");
+            recording.setToDisk(true);
+            recording.start();
+            recording.stop();
+            recording.dump(tmp);
+            result = readChunkInlineStructTypes(tmp);
+        } catch (IOException | RuntimeException e) {
+            result = Set.of();
+        } finally {
+            if (tmp != null) {
+                try {
+                    java.nio.file.Files.deleteIfExists(tmp);
+                } catch (IOException ignored) {
+                    // best effort
+                }
+            }
+        }
+        currentJVMInlineStructTypes = result;
+        return result;
     }
 
     private static long readLongRaw(byte[] data, int offset) {
@@ -1374,6 +1561,7 @@ public class BasicJFRWriter {
 
     /** Be sure to close the output stream after writing all events */
     public void processJFRFile(Path file) {
+        setInlineStructTypes(readChunkInlineStructTypes(file));
         try {
             universe.setGmtOffsetMillis(readChunkGmtOffsetMillis(file));
             writeConfigurationAndUniverseIfNeeded(readChunkStartTimeNanos(file));

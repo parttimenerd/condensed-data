@@ -600,7 +600,11 @@ public class WritingJFRReader {
     }
 
     private boolean putJFRTypeIntoConstantPool(CondensedType<?, ?> type) {
-        return (type instanceof StructType<?, ?> && !type.getName().contains("StackFrame"))
+        // the JDK writes some struct types inline (e.g. jdk.types.MetaspaceSizes); JMC only exposes
+        // inline structs as attributes like metaspace:used
+        return (type instanceof StructType<?, ?> structType
+                        && !type.getName().contains("StackFrame")
+                        && !BasicJFRWriter.isInlineStructDescription(structType.getDescription()))
                 || type instanceof StringType;
     }
 

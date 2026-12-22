@@ -73,6 +73,7 @@ public class SingleRecordingThread extends RecordingThread {
                                     configuration.name(),
                                     Compression.DEFAULT));
             writer = new BasicJFRWriter(condensedOut, configuration);
+            writer.setInlineStructTypes(BasicJFRWriter.currentJVMInlineStructTypes());
             writer.setGmtOffsetMillis(
                     java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()));
         } catch (Throwable t) {

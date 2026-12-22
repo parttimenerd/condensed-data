@@ -376,6 +376,7 @@ public class CombiningJFRReader implements JFRReader {
                                     ON_THE_FLY_CONFIG.name(),
                                     Compression.DEFAULT))) {
                 var writer = new BasicJFRWriter(out, ON_THE_FLY_CONFIG);
+                writer.setInlineStructTypes(BasicJFRWriter.readChunkInlineStructTypes(jfrPath));
                 try {
                     writer.setGmtOffsetMillis(
                             me.bechberger.jfr.BasicJFRWriter.readChunkGmtOffsetMillis(jfrPath));

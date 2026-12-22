@@ -267,6 +267,11 @@ public class CondenseCommand implements Callable<Integer> {
                     }
                 }
                 basicJFRWriter.setGmtOffsetMillis(gmtOffsetMillis);
+                var inlineStructTypes = new HashSet<String>();
+                for (var input : resolvedInputs) {
+                    inlineStructTypes.addAll(BasicJFRWriter.readChunkInlineStructTypes(input));
+                }
+                basicJFRWriter.setInlineStructTypes(inlineStructTypes);
                 if (minStartNanos != Long.MAX_VALUE) {
                     basicJFRWriter.writeConfigurationAndUniverseIfNeeded(minStartNanos);
                 }

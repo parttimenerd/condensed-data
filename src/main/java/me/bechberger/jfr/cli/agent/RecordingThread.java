@@ -67,6 +67,8 @@ public abstract class RecordingThread implements Runnable {
         this.miscJfrConfig = miscJfrConfig;
         var parsedMiscJfrConfig = parseJfrSettings(miscJfrConfig);
         parsedJfrConfig.getSettings().putAll(parsedMiscJfrConfig);
+        // read before the stream starts: needs a short recording of its own
+        me.bechberger.jfr.BasicJFRWriter.currentJVMInlineStructTypes();
         RecordingStream rs = new RecordingStream(parsedJfrConfig);
         this.recordingStream = rs;
         this.removeFromParent = removeFromParent;

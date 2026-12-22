@@ -324,6 +324,7 @@ public class RotatingRecordingThread extends RecordingThread {
                                         getConfiguration().name(),
                                         Compression.DEFAULT));
                 newWriter = new BasicJFRWriter(out, getConfiguration());
+                newWriter.setInlineStructTypes(BasicJFRWriter.currentJVMInlineStructTypes());
                 newWriter.setGmtOffsetMillis(
                         java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()));
             } catch (Throwable t) {
