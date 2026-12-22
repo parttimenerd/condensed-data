@@ -219,23 +219,6 @@
                     </java>
                 </configuration>
             </plugin>
-            <plugin>
-                <groupId>com.rudikershaw.gitbuildhook</groupId>
-                <artifactId>git-build-hook-maven-plugin</artifactId>
-                <version>3.1.0</version>
-                <configuration>
-                    <installHooks>
-                        <pre-commit>hooks/pre-commit</pre-commit>
-                    </installHooks>
-                </configuration>
-                <executions>
-                    <execution>
-                        <goals>
-                            <goal>install</goal>
-                        </goals>
-                    </execution>
-                </executions>
-            </plugin>
             <!-- the agent tests require the agent to be packaged -->
             <plugin>
                 <!-- run mvn package -DskipTests via exec plugin -->
@@ -304,6 +287,38 @@
     </build>
 
     <profiles>
+        <!-- Install the pre-commit hook only in a plain clone: in a git worktree or submodule .git is
+             a file, and in a source copy (e.g. a Docker build context) there is none; the plugin
+             fails the build in all of these. -->
+        <profile>
+            <id>git-hooks</id>
+            <activation>
+                <file>
+                    <exists>${basedir}/.git/hooks</exists>
+                </file>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>com.rudikershaw.gitbuildhook</groupId>
+                        <artifactId>git-build-hook-maven-plugin</artifactId>
+                        <version>3.1.0</version>
+                        <configuration>
+                            <installHooks>
+                                <pre-commit>hooks/pre-commit</pre-commit>
+                            </installHooks>
+                        </configuration>
+                        <executions>
+                            <execution>
+                                <goals>
+                                    <goal>install</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
         <profile>
             <id>publication</id>
             <build>
@@ -652,7 +667,9 @@
         </profile>
         <profile>
             <id>jmc-test</id>
-            <activation><activeByDefault>true</activeByDefault></activation>
+            <!-- active unless -DskipJmcTests (or -P!jmc-test); not activeByDefault, which any other
+                 active profile (e.g. git-hooks) would switch off -->
+            <activation><property><name>!skipJmcTests</name></property></activation>
             <dependencies>
                 <dependency>
                     <groupId>org.openjdk.jmc</groupId>

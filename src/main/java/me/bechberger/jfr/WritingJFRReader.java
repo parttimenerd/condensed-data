@@ -109,9 +109,31 @@ public class WritingJFRReader {
             JFRReader reader,
             OutputStream outputStream,
             boolean shouldAddDefaultValuesIfNecessary) {
+        requirePatchedJmcWriter(RecordingImpl.class);
         this.reader = reader;
         this.outputStream = outputStream;
         this.shouldAddDefaultValuesIfNecessary = shouldAddDefaultValuesIfNecessary;
+    }
+
+    /**
+     * condensed-data ships patched copies of some {@code org.openjdk.jmc.flightrecorder.writer}
+     * classes. If the stock {@code flightrecorder.writer} jar comes first on the class path, its
+     * classes shadow them and inflating fails midway with a {@link NoSuchMethodError}; fail early
+     * with an explanation instead.
+     */
+    static void requirePatchedJmcWriter(Class<?> recordingImpl) {
+        try {
+            recordingImpl.getMethod("setGmtOffset", long.class, String.class);
+        } catch (NoSuchMethodException e) {
+            var source = recordingImpl.getProtectionDomain().getCodeSource();
+            throw new IllegalStateException(
+                    "the stock JMC flight recorder writer ("
+                            + (source == null ? "unknown jar" : source.getLocation())
+                            + ") shadows condensed-data's patched "
+                            + recordingImpl.getName()
+                            + ": put condensed-data before org.openjdk.jmc:flightrecorder.writer"
+                            + " on the class path");
+        }
     }
 
     public WritingJFRReader(JFRReader reader, OutputStream outputStream) {
@@ -1211,9 +1233,11 @@ public class WritingJFRReader {
     }
 
     public static Path toJFRFile(JFRReader reader, boolean shouldAddDefaultValuesIfNecessary) {
+        Path tmp = null;
+        WritingJFRReader writingJFRReader = null;
         try {
-            Path tmp = Files.createTempFile("recording", ".jfr");
-            WritingJFRReader writingJFRReader =
+            tmp = Files.createTempFile("recording", ".jfr");
+            writingJFRReader =
                     new WritingJFRReader(
                             reader,
                             new BufferedOutputStream(Files.newOutputStream(tmp), 65536),
@@ -1237,8 +1261,41 @@ public class WritingJFRReader {
             // known (all events read). JMC wrote a placeholder (>=1 ns) at construction time.
             patchChunkHeaderDuration(tmp, writingJFRReader.getActualDurationNanos());
             return tmp;
-        } catch (IOException e) {
-            throw new RuntimeException(e);
+        } catch (IOException | RuntimeException | Error e) {
+            // don't leave the temp file (and the writer's open stream) behind
+            abortQuietly(writingJFRReader, e);
+            if (tmp != null) {
+                try {
+                    Files.deleteIfExists(tmp);
+                } catch (IOException suppressed) {
+                    e.addSuppressed(suppressed);
+                }
+            }
+            if (e instanceof IOException io) {
+                throw new RuntimeException(io);
+            }
+            if (e instanceof RuntimeException re) {
+                throw re;
+            }
+            throw (Error) e;
+        }
+    }
+
+    private static void abortQuietly(@Nullable WritingJFRReader w, Throwable cause) {
+        if (w == null) {
+            return;
+        }
+        try {
+            if (w.recording != null) {
+                w.recording.close();
+            }
+        } catch (Throwable suppressed) {
+            cause.addSuppressed(suppressed);
+        }
+        try {
+            w.outputStream.close();
+        } catch (Throwable suppressed) {
+            cause.addSuppressed(suppressed);
         }
     }
 

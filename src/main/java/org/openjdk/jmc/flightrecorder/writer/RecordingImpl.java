@@ -111,7 +111,15 @@ public final class RecordingImpl extends Recording {
     private final AtomicBoolean closed = new AtomicBoolean();
 
     private final BlockingDeque<LEB128Writer> chunkDataQueue = new LinkedBlockingDeque<>();
-    private final ExecutorService chunkDataMergingService = Executors.newSingleThreadExecutor();
+    // cjfr change: a daemon thread. A non-daemon one kept the JVM alive whenever writing failed
+    // before close() (close() is what shuts the executor down).
+    private final ExecutorService chunkDataMergingService =
+            Executors.newSingleThreadExecutor(
+                    r -> {
+                        Thread t = new Thread(r, "jfr-writer-chunk-merger");
+                        t.setDaemon(true);
+                        return t;
+                    });
 
     private final ConstantPools constantPools = new ConstantPools();
     private final MetadataImpl metadata = new MetadataImpl(constantPools);
