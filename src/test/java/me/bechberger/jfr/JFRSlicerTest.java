@@ -192,6 +192,41 @@ public class JFRSlicerTest {
     }
 
     @Test
+    void requestFarBeyondTheDataIsClampedToTheDataSpan() throws Exception {
+        Path wide = slice(List.of(jfr), Instant.EPOCH, Instant.now().plus(Duration.ofDays(1)));
+        Path tight = slice(List.of(jfr), ticks.get(0), ticks.get(99).plusNanos(1));
+        assertEquals(range(0, 100), tickNumbers(wide));
+        assertEquals(tickNumbers(tight), tickNumbers(wide));
+        var wideEvents = events(wide, "test.SliceTick");
+        var first = wideEvents.get(0).getStartTime();
+        var last = wideEvents.get(wideEvents.size() - 1).getStartTime();
+        Instant chunkStart;
+        Duration chunkDuration;
+        try (var raf = new RandomAccessFile(wide.toFile(), "r")) {
+            raf.seek(32);
+            chunkStart = Instant.ofEpochSecond(0, raf.readLong());
+            chunkDuration = Duration.ofNanos(raf.readLong());
+        }
+        var chunkEnd = chunkStart.plus(chunkDuration);
+        assertFalse(chunkStart.isAfter(first));
+        assertFalse(chunkEnd.isBefore(last));
+        assertTrue(chunkDuration.compareTo(Duration.ofMinutes(5)) < 0);
+        assertTrue(chunkStart.isAfter(Instant.now().minus(Duration.ofDays(1))));
+    }
+
+    @Test
+    void emptyIntersectionIsAValidFile() throws Exception {
+        Path out =
+                slice(
+                        List.of(jfr),
+                        Instant.now().plus(Duration.ofDays(1)),
+                        Instant.now().plus(Duration.ofDays(2)));
+        assertEquals(List.of(), tickNumbers(out));
+        Path before = slice(List.of(jfr), Instant.EPOCH, Instant.EPOCH.plusSeconds(10));
+        assertEquals(List.of(), tickNumbers(before));
+    }
+
+    @Test
     void boundariesAreExactAndTheChunkIsTheSlice() throws Exception {
         Instant from = ticks.get(10);
         Instant to = ticks.get(20);

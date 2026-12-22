@@ -22,7 +22,11 @@ import org.jetbrains.annotations.Nullable;
  *   <li>The inputs can be any mix of {@code .jfr} and {@code .cjfr} files (and folders or zips of
  *       them); they are merged with {@link CombiningJFRReader} (including its rule that drops a
  *       file with the same start time, configuration and first event as an earlier one).
- *   <li>The output is a single JFR chunk that starts at {@code from} and lasts {@code to - from}.
+ *   <li>The output is a single JFR chunk that covers the intersection of {@code [from, to)} with
+ *       the time span of the inputs (earliest event start to latest event end over all events of
+ *       all inputs, also those outside the range), so an open-ended request such as {@code
+ *       Instant.EPOCH} to a far future yields a chunk of the data's length, not an absurd one. If
+ *       the intersection is empty, the chunk is empty (zero duration, at the data's span edge).
  *   <li>An event is kept if it overlaps {@code [from, to)}: {@code end >= from && start < to}, with
  *       {@code end = start + duration} (an event without a duration is an instant). Events without
  *       a start time are kept.
@@ -136,7 +140,17 @@ public final class JFRSlicer {
         var combined =
                 CombiningJFRReader.fromPaths(
                         inputs, (EventFilterInstance) null, reconstitute, new NoopStatistic());
-        return new SliceReader(combined, collect(combined, from, to), from, to);
+        long[] span = {Long.MAX_VALUE, Long.MIN_VALUE};
+        var events = collect(combined, from, to, span);
+        Instant start = from;
+        Instant end = to;
+        if (span[0] <= span[1]) {
+            long lo = Math.min(Math.max(nanos(from), span[0]), span[1]);
+            long hi = Math.max(Math.min(nanos(to), span[1]), lo);
+            start = Instant.ofEpochSecond(0, lo);
+            end = Instant.ofEpochSecond(0, hi);
+        }
+        return new SliceReader(combined, events, start, end);
     }
 
     /** Is the event type a context event type, given the types with a chunk period setting */
@@ -171,7 +185,9 @@ public final class JFRSlicer {
         }
     }
 
-    private static List<Event> collect(CombiningJFRReader reader, Instant from, Instant to) {
+    /** {@code span} receives the earliest start and latest end of all events in the inputs */
+    private static List<Event> collect(
+            CombiningJFRReader reader, Instant from, Instant to, long[] span) {
         long fromNanos = nanos(from);
         long toNanos = nanos(to);
         List<Event> inRange = new ArrayList<>();
@@ -197,6 +213,8 @@ public final class JFRSlicer {
             }
             long startNanos = nanos(start);
             long endNanos = startNanos + durationNanos(struct);
+            span[0] = Math.min(span[0], startNanos);
+            span[1] = Math.max(span[1], endNanos);
             if (startNanos >= toNanos) {
                 continue;
             }

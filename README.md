@@ -166,6 +166,9 @@ java -jar condensed-data.jar inflate --slice \
   recording_*.cjfr incident.jfr
 ```
 
+The range may extend beyond the data (e.g. `--start 1970-01-01T00:00:00Z`): the output chunk covers
+only the intersection of the range with the time span of the input files.
+
 From Java: `JFRSlicer.slice(List<Path> inputs, Instant from, Instant to, Path output)`.
 
 ### All `jfr` tool views, directly on `.cjfr`
