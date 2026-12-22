@@ -78,6 +78,92 @@ public class InflateCommandTest {
     }
 
     @Test
+    public void testSliceKeepsTheEventsOverlappingTheWindow() throws Exception {
+        var testEvents =
+                RecordingFile.readAllEvents(CommandTestUtil.getSampleJFRFile()).stream()
+                        .filter(e -> e.getEventType().getName().equals("TestEvent"))
+                        .sorted(Comparator.comparing(e -> e.getStartTime()))
+                        .toList();
+        assertThat(testEvents.size()).isGreaterThanOrEqualTo(2);
+        // the default condenser configuration rounds time stamps: widen the window a bit
+        var from = testEvents.get(1).getStartTime().minusMillis(2);
+        var to = testEvents.get(1).getEndTime().plusMillis(2);
+        new CommandExecuter(
+                        "inflate",
+                        "--slice",
+                        "--start",
+                        from.toString(),
+                        "--end",
+                        to.toString(),
+                        "T/" + CommandTestUtil.getSampleCJFRFileName(),
+                        "T/slice.jfr")
+                .withFiles(CommandTestUtil.getSampleCJFRFile())
+                .check(
+                        (result, map) -> {
+                            assertThat(result.exitCode()).isZero();
+                            assertThat(map).containsKey("slice.jfr");
+                            var events = RecordingFile.readAllEvents(map.get("slice.jfr"));
+                            assertThat(events).isNotEmpty();
+                            assertThat(events)
+                                    .filteredOn(e -> e.getEventType().getName().equals("TestEvent"))
+                                    .isNotEmpty()
+                                    .allMatch(
+                                            e ->
+                                                    !e.getEndTime().isBefore(from)
+                                                            && e.getStartTime().isBefore(to));
+                            assertThat(events)
+                                    .filteredOn(
+                                            e ->
+                                                    e.getEventType()
+                                                            .getName()
+                                                            .equals("jdk.JVMInformation"))
+                                    .hasSize(1);
+                        })
+                .run();
+    }
+
+    @Test
+    public void testSliceNeedsAWindow() throws Exception {
+        new CommandExecuter(
+                        "inflate",
+                        "--slice",
+                        "--start",
+                        "2024-01-01T00:00:00Z",
+                        "T/" + CommandTestUtil.getSampleCJFRFileName(),
+                        "T/slice.jfr")
+                .withFiles(CommandTestUtil.getSampleCJFRFile())
+                .check(
+                        (result, map) -> {
+                            assertThat(result.exitCode()).isEqualTo(2);
+                            assertThat(result.error()).contains("--slice requires a time window");
+                            assertThat(map).doesNotContainKey("slice.jfr");
+                        })
+                .run();
+    }
+
+    @Test
+    public void testSliceWithEventsIsRejected() throws Exception {
+        new CommandExecuter(
+                        "inflate",
+                        "--slice",
+                        "--start",
+                        "2024-01-01T00:00:00Z",
+                        "--duration",
+                        "1m",
+                        "--events",
+                        "TestEvent",
+                        "T/" + CommandTestUtil.getSampleCJFRFileName(),
+                        "T/slice.jfr")
+                .withFiles(CommandTestUtil.getSampleCJFRFile())
+                .check(
+                        (result, map) -> {
+                            assertThat(result.exitCode()).isEqualTo(2);
+                            assertThat(result.error()).contains("can't be combined");
+                        })
+                .run();
+    }
+
+    @Test
     public void testSingleCJFRArgumentShouldProduceCondensedFile() throws Exception {
         new CommandExecuter("inflate", "T/" + CommandTestUtil.getSampleCJFRFileName())
                 .withFiles(CommandTestUtil.getSampleCJFRFile())

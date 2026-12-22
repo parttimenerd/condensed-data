@@ -42,6 +42,16 @@ public class InflateCommand implements Callable<Integer> {
                             + " is corrupted")
     private boolean ignoreIntegrity = false;
 
+    @Option(
+            names = {"--slice"},
+            description =
+                    "Cut the exact time window --start/--end (or --duration) out of the inputs"
+                            + " (.cjfr and .jfr files): keep the events that overlap it and the"
+                            + " context events (JVM information, settings, flags, ...) as of its"
+                            + " start; the output chunk spans exactly the window."
+                            + " Can't be combined with --events or --gc-percentile.")
+    private boolean slice = false;
+
     @Mixin EventFilterOptionMixin eventFilterOptionMixin;
 
     Spec spec;
@@ -94,6 +104,30 @@ public class InflateCommand implements Callable<Integer> {
                 for (Path input : cmd.inputs()) {
                     me.bechberger.condensed.CJFRFooterReader.verify(input);
                 }
+            }
+            if (cmd.slice) {
+                var window = cmd.eventFilterOptionMixin.timeWindow();
+                if (window[0] == null || window[1] == null) {
+                    throw new IllegalArgumentException(
+                            "--slice requires a time window: --start and --end, or one of them"
+                                    + " and --duration");
+                }
+                if (cmd.eventFilterOptionMixin.getEventTypes() != null
+                        || cmd.eventFilterOptionMixin.usesGcPercentile()) {
+                    throw new IllegalArgumentException(
+                            "--slice can't be combined with --events or --gc-percentile");
+                }
+                me.bechberger.jfr.JFRSlicer.slice(
+                        cmd.inputs(),
+                        window[0],
+                        window[1],
+                        cmd.getOutputFile(),
+                        !cmd.eventFilterOptionMixin.noReconstitution());
+                System.err.printf(
+                        "Sliced to %s (%s)%n",
+                        cmd.getOutputFile(),
+                        CLIUtils.formatFileSize(java.nio.file.Files.size(cmd.getOutputFile())));
+                return;
             }
             var jfrReader =
                     me.bechberger.jfr.CombiningJFRReader.fromPaths(

@@ -206,12 +206,12 @@ public interface EventFilter<C> {
                 defaultValue = "1m")
         Duration gcPercentileContext;
 
-        /** Create a basic event filter that checks a time window and the event types */
-        static @Nullable EventFilter<?> createBasicFilter(
-                Instant start, Instant end, Duration duration, List<String> eventTypes) {
-            if (start == null && end == null && duration == null && eventTypes == null) {
-                return null;
-            }
+        /**
+         * Resolves --start, --end and --duration to {start, end}; a missing bound is null (or
+         * {@link Instant#MIN}/{@link Instant#MAX} if neither is given)
+         */
+        static Instant[] resolveTimeWindow(
+                @Nullable Instant start, @Nullable Instant end, @Nullable Duration duration) {
             if (duration != null && (duration.isNegative() || duration.isZero())) {
                 throw new IllegalArgumentException("--duration must be positive, got: " + duration);
             }
@@ -238,6 +238,33 @@ public interface EventFilter<C> {
                     end = start.plus(duration);
                 }
             }
+            return new Instant[] {start, end};
+        }
+
+        /**
+         * The time window given by --start, --end and --duration as {start, end}, a missing bound
+         * is null
+         */
+        public Instant[] timeWindow() {
+            if (start == null && end == null && duration == null) {
+                return new Instant[] {null, null};
+            }
+            return resolveTimeWindow(start, end, duration);
+        }
+
+        public boolean usesGcPercentile() {
+            return gcPercentile > 0;
+        }
+
+        /** Create a basic event filter that checks a time window and the event types */
+        static @Nullable EventFilter<?> createBasicFilter(
+                Instant start, Instant end, Duration duration, List<String> eventTypes) {
+            if (start == null && end == null && duration == null && eventTypes == null) {
+                return null;
+            }
+            Instant[] window = resolveTimeWindow(start, end, duration);
+            start = window[0];
+            end = window[1];
             Instant fixedStart = start;
             Instant fixedEnd = end;
             if (eventTypes == null) {

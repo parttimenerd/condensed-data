@@ -154,6 +154,20 @@ java -jar condensed-data.jar agent <PID> stop
 java -jar condensed-data.jar view recording_0.cjfr gc-pauses
 ```
 
+### Cut an exact time range out of several files
+
+`inflate --slice` writes one JFR file with the events that overlap `[--start, --end)` from any mix
+of `.cjfr` and `.jfr` files, plus the context events as of the start (JVM information, settings,
+flags, system properties, ...), so that JMC and other tools see the configuration:
+
+```bash
+java -jar condensed-data.jar inflate --slice \
+  --start 2026-12-22T10:15:00Z --end 2026-12-22T10:20:00Z \
+  recording_*.cjfr incident.jfr
+```
+
+From Java: `JFRSlicer.slice(List<Path> inputs, Instant from, Instant to, Path output)`.
+
 ### All `jfr` tool views, directly on `.cjfr`
 
 `cjfr view` is a drop-in replacement for the JDK `jfr view` command and supports **all of its
