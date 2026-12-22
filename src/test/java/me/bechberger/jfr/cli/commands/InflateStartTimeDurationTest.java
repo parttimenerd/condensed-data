@@ -304,6 +304,59 @@ public class InflateStartTimeDurationTest {
         Files.deleteIfExists(jfr);
     }
 
+    @Name("LongEvent")
+    static class LongEvent extends Event {}
+
+    @Name("InstantEvent")
+    static class InstantEvent extends Event {}
+
+    /**
+     * The chunk must cover the latest event <em>end</em>, not only the latest start timestamp: a
+     * duration event that begins before the last instant event and ends after it (under load e.g. a
+     * safepoint during the final dump) used to stick out of the inflated chunk.
+     */
+    @Test
+    public void inflatedChunkCoversTheEndOfTheLastEndingEvent() throws Exception {
+        Path jfr = Files.createTempFile("long-last", ".jfr");
+        try (var r = new jdk.jfr.Recording()) {
+            r.enable("LongEvent").withoutThreshold();
+            r.enable("InstantEvent");
+            r.start();
+            var longEvent = new LongEvent();
+            longEvent.begin();
+            new InstantEvent().commit(); // the latest start timestamp of the recording
+            Thread.sleep(300);
+            longEvent.commit(); // ends ~300 ms after it
+            r.stop();
+            r.dump(jfr);
+        }
+        long originalStart = readChunkStartTimeNanos(jfr);
+        Instant maxEnd =
+                RecordingFile.readAllEvents(jfr).stream()
+                        .filter(e -> e.getEventType().getName().equals("LongEvent"))
+                        .map(e -> e.getEndTime())
+                        .findFirst()
+                        .orElseThrow();
+
+        ByteArrayOutputStream condensed = new ByteArrayOutputStream();
+        try (CondensedOutputStream out =
+                new CondensedOutputStream(condensed, StartMessage.DEFAULT)) {
+            new BasicJFRWriter(out, Configuration.LOSSLESS).processJFRFile(jfr);
+        }
+        Path inflated = Files.createTempFile("long-last-inflated", ".jfr");
+        try (var in = new CondensedInputStream(condensed.toByteArray())) {
+            WritingJFRReader.toJFRFile(new BasicJFRReader(in), inflated);
+        }
+        long inflatedEnd = readChunkStartTimeNanos(inflated) + readChunkDurationNanos(inflated);
+        assertThat(readChunkStartTimeNanos(inflated)).isEqualTo(originalStart);
+        assertThat(inflatedEnd)
+                .describedAs("inflated chunk end must cover the long event's end %s", maxEnd)
+                .isGreaterThanOrEqualTo(
+                        maxEnd.getEpochSecond() * 1_000_000_000L + maxEnd.getNano());
+        Files.deleteIfExists(jfr);
+        Files.deleteIfExists(inflated);
+    }
+
     @Test
     public void inflatedChunkStartAndDurationMatchOriginal() throws Exception {
         Path originalJfr = CommandTestUtil.getSampleJFRFile();
@@ -348,11 +401,22 @@ public class InflateStartTimeDurationTest {
                                                             .isLessThanOrEqualTo(1L);
 
                                                     // Duration must be at least the observed event
-                                                    // span and not wildly larger.
+                                                    // span and not wildly larger. condense (default
+                                                    // configuration) stores timestamps and
+                                                    // durations in ticks: the inflated last end can
+                                                    // lie up to one tick of each earlier.
+                                                    long quantization =
+                                                            1_000_000_000L
+                                                                            / Configuration.DEFAULT
+                                                                                    .timeStampTicksPerSecond()
+                                                                    + 1_000_000_000L
+                                                                            / Configuration.DEFAULT
+                                                                                    .durationTicksPerSecond();
                                                     assertThat(inflatedDurationNanos)
                                                             .describedAs("inflated duration nanos")
                                                             .isGreaterThanOrEqualTo(
-                                                                    originalSpan.toNanos());
+                                                                    originalSpan.toNanos()
+                                                                            - quantization);
                                                     assertThat(inflatedDurationNanos)
                                                             .describedAs(
                                                                     "inflated duration should be"

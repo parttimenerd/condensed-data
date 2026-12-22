@@ -187,6 +187,7 @@ public class WritingJFRReader {
                         + " header will be dated near 1970-01-01. This indicates the CJFR universe"
                         + " start time and the first event's startTime were both unavailable.");
         }
+        this.headerStartNanos = startTimeNanos;
         long startTicks = startTimeNanos > 0 ? startTimeNanos : 1;
         long startTimestamp = startTimeNanos > 0 ? startTimeNanos : 1;
         this.recording =
@@ -230,6 +231,7 @@ public class WritingJFRReader {
         // type name (remapped at condense time). The referenced event type may not be registered
         // yet at this point in the stream — defer these events until close() when all types are
         // guaranteed to be registered.
+        trackEventEnd(event);
         if (BasicJFRWriter.EVENTS_WITH_TYPE_ID_FIELD.contains(event.getType().getName())) {
             deferredActiveSettingEvents.add(event);
             return readNextJFREvent();
@@ -1138,7 +1140,41 @@ public class WritingJFRReader {
      * least 1 ns so the JFR chunk header never carries a zero/negative duration.
      */
     public long getActualDurationNanos() {
-        return Math.max(1, reader.getDuration().toNanos());
+        long duration = reader.getDuration().toNanos();
+        if (maxEventEndNanos != Long.MIN_VALUE && headerStartNanos > 0) {
+            duration = Math.max(duration, maxEventEndNanos - headerStartNanos);
+        }
+        return Math.max(1, duration);
+    }
+
+    /** Chunk-header start time of the inflated recording (epoch nanos), set by initRecording. */
+    private long headerStartNanos;
+
+    /** Latest end (start + duration) of the inflated events, epoch nanos. */
+    private long maxEventEndNanos = Long.MIN_VALUE;
+
+    /**
+     * The chunk must cover every event's end, not only the latest timestamp: a duration event that
+     * starts before the last instant event can end after it (e.g. a safepoint during the final
+     * dump), and the CJFR universe only tracks start timestamps.
+     */
+    private void trackEventEnd(ReadStruct event) {
+        Instant start;
+        try {
+            start = event.getInstant("startTime");
+        } catch (RuntimeException e) {
+            return;
+        }
+        if (start == null || start.equals(Instant.MIN)) {
+            return;
+        }
+        long end = toNanoSeconds(start);
+        if (event.hasField("duration") && event.get("duration") instanceof Duration d) {
+            if (!isUnsetTimespanSentinel(d) && !isForeverTimespanSentinel(d) && !d.isNegative()) {
+                end += d.toNanos();
+            }
+        }
+        maxEventEndNanos = Math.max(maxEventEndNanos, end);
     }
 
     /** JFR chunk header layout: magic(4) 'FLR\0', major(2), minor(2), chunkSize(8) @ offset 8. */
