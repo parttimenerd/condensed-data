@@ -609,7 +609,7 @@ public class BasicJFRRoundTripTest {
     @ParameterizedTest
     @CsvSource({"1_000_000, false", "1_000, false", "1_000, true"})
     @SuppressWarnings("unchecked")
-public void testGCPhasePauseLevel1Combiner(
+    public void testGCPhasePauseLevel1Combiner(
             long durationTicksPerSecond, boolean ignoreTooShortGCPauses) {
         Map<Long, Map<String, List<Duration>>> gcIdToNameToDuration = new HashMap<>();
         ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
@@ -659,7 +659,8 @@ public void testGCPhasePauseLevel1Combiner(
                 // until the stream delivered one jdk.GarbageCollection per GC so the phase events
                 // (written earlier) are in the stream before it is closed.
                 long expectedGcs = totalGcCount() - gcsBefore;
-                long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
+                long deadline =
+                        System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
                 while (gcEventsSeen.get() < expectedGcs && System.nanoTime() < deadline) {
                     Thread.sleep(20);
                 }

@@ -795,6 +795,12 @@ public class JFREventCombinerTest {
      */
     @Test
     public void testGCPhaseParallelNameKeyIsDeduplicated() {
+        // jdk.GCPhaseParallel is only emitted by the parallel collectors (G1 and friends);
+        // SerialGC (picked on small machines) emits none, so the test can't check anything.
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                java.lang.management.ManagementFactory.getGarbageCollectorMXBeans().stream()
+                        .anyMatch(b -> b.getName().startsWith("G1")),
+                "needs G1 (jdk.GCPhaseParallel events)");
         EventWriteTree[] rootHolder = new EventWriteTree[1];
         var res =
                 runJFRWithCombinerCapturingStats(
