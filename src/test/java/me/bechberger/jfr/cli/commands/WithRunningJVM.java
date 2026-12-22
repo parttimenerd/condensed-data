@@ -2,6 +2,7 @@ package me.bechberger.jfr.cli.commands;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -62,7 +63,9 @@ public class WithRunningJVM implements AutoCloseable {
                 @StackTrace
                 static class AnotherEvent extends Event {}
 
-                public static void main(String[] args) {
+                public static void main(String[] args) throws Exception {
+                    // signal that the JVM is up (and attachable)
+                    java.nio.file.Files.createFile(java.nio.file.Path.of(args[0]));
                     int counter = 0;
                     while (true) {
                         long start = System.currentTimeMillis();
@@ -112,9 +115,25 @@ public class WithRunningJVM implements AutoCloseable {
         }
         command.add("-XX:+EnableDynamicAgentLoading");
         command.add(javaFile.toString());
+        Path readyFile = tmpFolder.resolve("ready");
+        command.add(readyFile.toString());
         var pb = new ProcessBuilder(command);
         pb.inheritIO();
         process = pb.start();
+        // The source launcher compiles Test.java first; attaching before the JVM is
+        // initialized fails (e.g. "No such process"), so wait until main() runs.
+        long deadline = System.nanoTime() + Duration.ofSeconds(60).toNanos();
+        while (!Files.exists(readyFile)) {
+            if (!process.isAlive()) {
+                throw new IllegalStateException(
+                        "test JVM exited early with code " + process.exitValue());
+            }
+            if (System.nanoTime() > deadline) {
+                close();
+                throw new IllegalStateException("test JVM did not start within 60s");
+            }
+            Thread.sleep(50);
+        }
     }
 
     public long pid() {

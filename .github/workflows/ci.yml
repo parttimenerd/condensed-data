@@ -14,6 +14,14 @@ on:
       - 'pom.xml'
       - '.github/workflows/ci.yml'
 
+# Retry transient Maven Central errors (429 Too Many Requests / 503) longer than the
+# resolver default (3 retries, 5 s), and keep the logs free of transfer progress.
+env:
+  MAVEN_ARGS: >-
+    -B -ntp
+    -Daether.connector.http.retryHandler.count=6
+    -Daether.connector.http.retryHandler.interval=15000
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -31,15 +39,30 @@ jobs:
       with:
         java-version: 21
         distribution: 'sapmachine'
-        cache: maven
+
+    - name: Get femtocli and JMC HEAD SHAs
+      id: sha
+      run: |
+        echo "femtocli=$(git ls-remote https://github.com/parttimenerd/femtocli.git HEAD | cut -f1 | head -c12)" >> "$GITHUB_OUTPUT"
+        echo "jmc=$(git ls-remote https://github.com/parttimenerd/jmc.git refs/heads/sap | cut -f1 | head -c12)" >> "$GITHUB_OUTPUT"
+
+    # Whole local repository; restore-keys gives a warm (partial) cache after pom.xml changes.
+    - name: Cache Maven repository
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.m2/repository
+          !~/.m2/repository/me/bechberger/util/femtocli
+          !~/.m2/repository/org/openjdk/jmc
+        key: m2-test-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+        restore-keys: m2-test-${{ runner.os }}-
 
     - name: Cache femtocli
       id: cache-femtocli
       uses: actions/cache@v4
       with:
         path: ~/.m2/repository/me/bechberger/util/femtocli
-        key: femtocli-${{ hashFiles('**/femtocli/**') }}-v1
-        restore-keys: femtocli-
+        key: femtocli-${{ steps.sha.outputs.femtocli }}
 
     - name: Install femtocli
       if: steps.cache-femtocli.outputs.cache-hit != 'true'
@@ -47,17 +70,12 @@ jobs:
         git clone --depth=1 https://github.com/parttimenerd/femtocli.git /tmp/femtocli
         cd /tmp/femtocli && mvn install -Pminimal -DskipTests -q
 
-    - name: Get JMC HEAD SHA
-      id: jmc-sha
-      run: |
-        echo "sha=$(git ls-remote https://github.com/parttimenerd/jmc.git refs/heads/sap | cut -f1 | head -c12)" >> "$GITHUB_OUTPUT"
-
     - name: Cache JMC core
       id: cache-jmc
       uses: actions/cache@v4
       with:
         path: ~/.m2/repository/org/openjdk/jmc
-        key: jmc-core-${{ steps.jmc-sha.outputs.sha }}
+        key: jmc-core-${{ steps.sha.outputs.jmc }}
 
     - name: Install JMC core (SNAPSHOT)
       if: steps.cache-jmc.outputs.cache-hit != 'true'
@@ -81,15 +99,30 @@ jobs:
       with:
         java-version: 21
         distribution: 'sapmachine'
-        cache: maven
+
+    - name: Get femtocli and JMC HEAD SHAs
+      id: sha
+      run: |
+        echo "femtocli=$(git ls-remote https://github.com/parttimenerd/femtocli.git HEAD | cut -f1 | head -c12)" >> "$GITHUB_OUTPUT"
+        echo "jmc=$(git ls-remote https://github.com/parttimenerd/jmc.git refs/heads/sap | cut -f1 | head -c12)" >> "$GITHUB_OUTPUT"
+
+    # Whole local repository; restore-keys gives a warm (partial) cache after pom.xml changes.
+    - name: Cache Maven repository
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.m2/repository
+          !~/.m2/repository/me/bechberger/util/femtocli
+          !~/.m2/repository/org/openjdk/jmc
+        key: m2-package-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+        restore-keys: m2-package-${{ runner.os }}-
 
     - name: Cache femtocli
       id: cache-femtocli
       uses: actions/cache@v4
       with:
         path: ~/.m2/repository/me/bechberger/util/femtocli
-        key: femtocli-${{ hashFiles('**/femtocli/**') }}-v1
-        restore-keys: femtocli-
+        key: femtocli-${{ steps.sha.outputs.femtocli }}
 
     - name: Install femtocli
       if: steps.cache-femtocli.outputs.cache-hit != 'true'
