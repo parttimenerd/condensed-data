@@ -1236,7 +1236,8 @@ public class JFREventCombinerTest {
                 // Wait until the stream has delivered one jdk.GarbageCollection event per GC that
                 // ran, so the phase events (written earlier) are guaranteed to be in the stream.
                 long expectedGcs = totalGcCount() - gcsBefore;
-                long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
+                long deadline =
+                        System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
                 while (gcEventsSeen.get() < expectedGcs && System.nanoTime() < deadline) {
                     Thread.sleep(20);
                 }
