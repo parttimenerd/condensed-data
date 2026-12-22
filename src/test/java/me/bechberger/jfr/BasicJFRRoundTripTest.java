@@ -600,10 +600,16 @@ public class BasicJFRRoundTripTest {
         }
     }
 
+    private static long totalGcCount() {
+        return java.lang.management.ManagementFactory.getGarbageCollectorMXBeans().stream()
+                .mapToLong(java.lang.management.GarbageCollectorMXBean::getCollectionCount)
+                .sum();
+    }
+
     @ParameterizedTest
     @CsvSource({"1_000_000, false", "1_000, false", "1_000, true"})
     @SuppressWarnings("unchecked")
-    public void testGCPhasePauseLevel1Combiner(
+public void testGCPhasePauseLevel1Combiner(
             long durationTicksPerSecond, boolean ignoreTooShortGCPauses) {
         Map<Long, Map<String, List<Duration>>> gcIdToNameToDuration = new HashMap<>();
         ByteArrayOutputStream outputStream = new ByteArrayOutputStream();
@@ -619,6 +625,9 @@ public class BasicJFRRoundTripTest {
                 new CondensedOutputStream(outputStream, StartMessage.DEFAULT)) {
             BasicJFRWriter basicJFRWriter = new BasicJFRWriter(out, config);
             try (RecordingStream rs = new RecordingStream()) {
+                var gcEventsSeen = new java.util.concurrent.atomic.AtomicLong();
+                rs.enable("jdk.GarbageCollection");
+                rs.onEvent("jdk.GarbageCollection", e -> gcEventsSeen.incrementAndGet());
                 rs.enable("jdk.GCPhasePauseLevel1");
                 rs.onEvent(
                         "jdk.GCPhasePauseLevel1",
@@ -635,6 +644,7 @@ public class BasicJFRRoundTripTest {
                 rs.onEvent("TestEvent", e -> rs.close());
 
                 rs.startAsync();
+                long gcsBefore = totalGcCount();
 
                 // try to trigger a GC event
                 // by allocating a large chunk and then calling System.gc()
@@ -645,6 +655,14 @@ public class BasicJFRRoundTripTest {
                 System.out.println(new byte[1024 * 1024 * 1024].length);
                 System.gc();
 
+                // TestEvent is committed from this thread, GC events come from VM threads: wait
+                // until the stream delivered one jdk.GarbageCollection per GC so the phase events
+                // (written earlier) are in the stream before it is closed.
+                long expectedGcs = totalGcCount() - gcsBefore;
+                long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
+                while (gcEventsSeen.get() < expectedGcs && System.nanoTime() < deadline) {
+                    Thread.sleep(20);
+                }
                 new TestEvent(0).commit();
 
                 rs.awaitTermination();

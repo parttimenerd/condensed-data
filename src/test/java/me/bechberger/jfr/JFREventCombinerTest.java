@@ -1197,6 +1197,9 @@ public class JFREventCombinerTest {
             out.enableFullStatistics();
             BasicJFRWriter basicJFRWriter = new BasicJFRWriter(out, configuration);
             try (RecordingStream rs = new RecordingStream()) {
+                var gcEventsSeen = new java.util.concurrent.atomic.AtomicLong();
+                rs.enable("jdk.GarbageCollection");
+                rs.onEvent("jdk.GarbageCollection", e -> gcEventsSeen.incrementAndGet());
                 for (var combiner : combiners.entrySet()) {
                     rs.enable(combiner.getKey());
                     rs.onEvent(
@@ -1221,7 +1224,16 @@ public class JFREventCombinerTest {
                             rs.close();
                         });
                 rs.startAsync();
+                long gcsBefore = totalGcCount();
                 createEvents.run();
+                // The sentinel is committed from this thread, GC events come from VM threads.
+                // Wait until the stream has delivered one jdk.GarbageCollection event per GC that
+                // ran, so the phase events (written earlier) are guaranteed to be in the stream.
+                long expectedGcs = totalGcCount() - gcsBefore;
+                long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
+                while (gcEventsSeen.get() < expectedGcs && System.nanoTime() < deadline) {
+                    Thread.sleep(20);
+                }
                 EventThatEndsRecording.create();
                 System.out.println("Waiting for recording to end");
                 rs.awaitTermination();
@@ -1232,5 +1244,11 @@ public class JFREventCombinerTest {
             rootHolder[0] = out.getStatistics().getContextRoot();
         }
         return new EventCombinerTestResult(recordedEvents, List.of(), Map.of());
+    }
+
+    private static long totalGcCount() {
+        return java.lang.management.ManagementFactory.getGarbageCollectorMXBeans().stream()
+                .mapToLong(java.lang.management.GarbageCollectorMXBean::getCollectionCount)
+                .sum();
     }
 }
