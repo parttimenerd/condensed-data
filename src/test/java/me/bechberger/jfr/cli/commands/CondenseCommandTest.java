@@ -1219,19 +1219,31 @@ public class CondenseCommandTest {
                             zipFile.toString(),
                             "--force");
             var process = new ProcessBuilder(command).redirectErrorStream(false).start();
+            // Drain stderr on its own thread so neither pipe can fill up and block the child.
+            var errFuture =
+                    java.util.concurrent.CompletableFuture.supplyAsync(
+                            () -> {
+                                try (var errReader =
+                                        new BufferedReader(
+                                                new InputStreamReader(process.getErrorStream()))) {
+                                    return errReader
+                                            .lines()
+                                            .collect(java.util.stream.Collectors.joining("\n"));
+                                } catch (IOException e) {
+                                    throw new java.io.UncheckedIOException(e);
+                                }
+                            });
             String out;
-            String err;
             try (var outReader =
-                            new BufferedReader(new InputStreamReader(process.getInputStream()));
-                    var errReader =
-                            new BufferedReader(new InputStreamReader(process.getErrorStream()))) {
+                    new BufferedReader(new InputStreamReader(process.getInputStream()))) {
                 out = outReader.lines().collect(java.util.stream.Collectors.joining("\n"));
-                err = errReader.lines().collect(java.util.stream.Collectors.joining("\n"));
             }
-            assertThat(process.waitFor()).isEqualTo(0);
-            assertThat(out).isEmpty();
-            assertThat(err).contains("Condensed to");
-            assertThat(err).doesNotContain("DirectoryNotEmptyException");
+            String err = errFuture.get(60, java.util.concurrent.TimeUnit.SECONDS);
+            String desc = "stdout:\n" + out + "\nstderr:\n" + err;
+            assertThat(process.waitFor()).as(desc).isEqualTo(0);
+            assertThat(out).as(desc).isEmpty();
+            assertThat(err).as(desc).contains("Condensed to");
+            assertThat(err).as(desc).doesNotContain("DirectoryNotEmptyException");
             assertThat(outputFile).exists().isNotEmptyFile();
         } finally {
             Files.deleteIfExists(outputFile);
