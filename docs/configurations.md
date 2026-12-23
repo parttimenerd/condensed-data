@@ -37,8 +37,34 @@ GC tuning and capacity planning.
 
 ### `lossless`
 
-Full fidelity. Only structurally redundant data is removed (no-op events like
-GC region changes where nothing changed). Everything else is preserved verbatim.
+Full fidelity. Every event that is written has exactly the fields it had in the
+recording, nanosecond `startTime` and microsecond-or-finer duration included.
+Combining events (see [Combined events](#combined-events)) only changes how they
+are stored; inflate restores them field for field.
+
+**What "lossless" guarantees:** for every event type the condenser writes, condense
+followed by inflate returns the same events with the same field values, including
+the exact start time of every single event, and the same stack traces (unlimited
+depth, with line numbers and BCI).
+
+**What it intentionally does not keep:**
+
+- Repeated copies of static configuration events inside one recording are
+  written once (JVM and OS information, flags, system properties, environment
+  variables, module and agent events, `jdk.ActiveSetting`, ...). Their payload is
+  identical, so only the repetition is lost, which is the case for all presets.
+- `jdk.G1HeapRegionTypeChange` events with `from == to` carry no information and
+  are dropped.
+- The order of events that are combined into one record (for example the ages of
+  one GC) is the order in which they were stored, not the order of the source file.
+- `jdk.G1HeapRegionTypeChange` events are grouped per transition and do not store
+  a start time of their own (the event is off in `default.jfc` and `profile.jfc`).
+- Files written by a version before format version 3 contain
+  `jdk.TenuringDistribution` events whose ages all share the first age's start
+  time. They still inflate as before; that shift cannot be undone.
+
+Periodic time series (`jdk.NetworkUtilization`, `jdk.GCHeapMemoryUsage`, ...) are
+**not** reduced to change-only in this preset: every observation is kept.
 
 **Sizes (with LZ4FRAMED, the default compression):** ~8–42% of the original JFR. Lower for gc_details-heavy recordings (~17% on G1 renaissance); higher for sparse gc-only profiles (~41%).
 
@@ -49,9 +75,9 @@ GC region changes where nothing changed). Everything else is preserved verbatim.
 - You need stacks deeper than 32 frames
 - You are doing forensic analysis or benchmarking
 
-**Preserved:** nanosecond timestamps, microsecond durations, full stack traces (unlimited depth), exact memory sizes (lossless integer), all allocation events, all exception events.
+**Preserved:** nanosecond timestamps, microsecond durations, full stack traces (unlimited depth), exact memory sizes (lossless integer), all allocation events, all exception events, all PLAB promotion events.
 
-**Removed:** provably empty events (e.g. G1HeapRegionTypeChange events with no change).
+**Removed:** provably empty events (e.g. G1HeapRegionTypeChange events with no change) and repeated copies of static configuration events.
 
 ---
 
@@ -81,7 +107,7 @@ short or zero-valued GC data.
 | BCI / source line in stacks | yes | no |
 | Zero-count tenured ages | included | dropped |
 | Sub-threshold GC pauses | included | dropped |
-| PLAB promotion events | per-event | combined |
+| PLAB promotion events (`jdk.PromoteObject*PLAB`) | per-event, start times exact | combined per GC, one start time per record |
 | Unnecessary addresses | included | dropped |
 
 *bfloat16: 16-bit brain floating-point format used for heap size fields. PLAB: Promotion Local Allocation Buffer; per-thread buffer used during young-to-old promotion in G1GC. BCI: bytecode index (position within a method's bytecode, used for precise source-line mapping).*
@@ -148,7 +174,7 @@ edit this table manually** — it is regenerated automatically by the test suite
 | ignoreUnnecessaryEvents | yes | yes | yes |
 | useSpecificHashesAndRefs | yes | yes | yes |
 | combineEventsWithoutDataLoss | yes | yes | yes |
-| combinePLABPromotionEvents | yes | yes | yes |
+| combinePLABPromotionEvents | no | yes | yes |
 | combineObjectAllocationSampleEvents | no | no | yes |
 | sumObjectSizes | no | no | yes |
 | ignoreZeroSizedTenuredAges | no | yes | yes |
@@ -162,6 +188,41 @@ edit this table manually** — it is regenerated automatically by the test suite
 | combineThreadParkLossless | yes | yes | yes |
 | dropGCWorkerThreadFromGCPhaseParallel | no | no | yes |
 <!-- END GENERATED FLAG TABLE -->
+
+---
+
+### Combined events
+
+Several events are stored in a combined form: one record per GC (or per time
+bucket) instead of one record per event. This is the biggest size lever after
+timestamp precision. What survives inflation depends on the preset. "Enabled by
+default" refers to `default.jfc` and `profile.jfc` of the JDK (`gc=normal`).
+
+**Introduced in format version 3:** exact `jdk.TenuringDistribution` times in `lossless`.
+
+| Event(s) | What is merged and how | `lossless` | `default` | `reduced` | Enabled by default |
+|---|---|---|---|---|---|
+| `jdk.TenuringDistribution` | A GC writes one event per object age, all within a fraction of a millisecond. They are stored as one record per `gcId` with a map age to size (plus, in `lossless`, each age's start-time delta to the first event as a varint). | Exact: every age keeps its own nanosecond start time and size | All ages get the first event's time (millisecond resolution anyway); zero-sized ages are dropped | same as `default` | yes (both) |
+| `jdk.PromoteObjectInNewPLAB`, `jdk.PromoteObjectOutsidePLAB` | Per GC, grouped by object class, tenuring age, PLAB size and thread; object sizes are listed per group. | Not combined: every event is stored as is | Combined: per-event start times are replaced by the GC's time; sizes, class, age, thread and PLAB size stay | same as `default` | no (both; only matters if you enable them) |
+| `jdk.GCHeapSummary`, `jdk.G1HeapSummary`, `jdk.MetaspaceSummary`, `jdk.PSHeapSummary` | The Before GC and After GC events of one GC are stored as one record keyed by `when`. | Exact, each keeps its own start time | Exact start times (rounded to ms), sizes as bfloat16 | same as `default` | yes (both) |
+| `jdk.GCPhasePause*`, `jdk.GCPhaseConcurrent*`, `jdk.GCReferenceStatistics`, `jdk.ObjectCount*`, ... | Grouped per GC id and phase name, per-phase start time and thread are kept in the entries. | Exact | Exact up to ms resolution; too-short pauses dropped | same as `default` | yes (both) |
+| `jdk.G1HeapRegionTypeChange`, `jdk.G1HeapRegionInformation` | Grouped per next GC id and region transition. | Regions and fields exact; per-event start time of type changes is not stored | same | same | no (both) |
+| `jdk.ThreadPark` | Grouped per parked class; each occurrence keeps start time, duration, thread, stack trace and timeout. | Exact | Exact (ms resolution) | Combined: only durations per parked class | yes (both) |
+| `jdk.ObjectAllocationSample` | `default`: grouped per (class, stack trace) with an array of weights. `reduced`: summed per class and next GC id. | Not combined | Per-event timestamps are lost, weights and stacks stay | Only the summed weight per class and GC remains | yes (both) |
+| `jdk.JavaExceptionThrow`, `jdk.JavaErrorThrow` | `reduced`: counted per exception class. | Not combined | Not combined | Count per class; message, thread, stack and times are lost | no (both) |
+| `jdk.JavaMonitorEnter/Wait`, `jdk.ThreadSleep` | `reduced`: grouped per monitor class (or sleep time) with the durations. | Not combined | Not combined | Durations per key; start times, threads and stacks are lost | yes (both) |
+| Periodic time series (`jdk.NetworkUtilization`, `jdk.CompilerQueueUtilization`, `jdk.DirectBufferStatistics`, `jdk.GCHeapMemoryPoolUsage`, `jdk.GCHeapMemoryUsage`, `jdk.CPULoad`, ...) | Not combined, but repeated observations with an unchanged payload are dropped ("change-only"). | All observations kept | Change-only | Change-only | mostly yes |
+| Static events (flags, JVM/OS/CPU information, system properties, modules, agents, `jdk.ActiveSetting`) | Repeats within one recording are written once. | Deduplicated | Deduplicated | Deduplicated | yes |
+
+Notes:
+
+- *Inflate restores the stored form, not the lost data.* A record that dropped a
+  per-event time inflates to events that all carry the record's time.
+- Files written by format versions 1 and 2 stay readable. In particular, a
+  `lossless` file from before format version 3 inflates its tenuring events with
+  the shared first start time, and its PLAB promotion events in combined form.
+- `gc-log` is derived from `lossless` but uses microsecond timestamps; it
+  combines PLAB promotion events like `default`.
 
 ---
 
