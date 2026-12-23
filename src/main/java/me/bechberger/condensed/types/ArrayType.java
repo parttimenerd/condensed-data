@@ -96,20 +96,22 @@ public class ArrayType<V, R> extends CondensedType<List<V>, List<R>> {
     @Override
     public List<R> readFrom(CondensedInputStream in) {
         long sizeL = in.readUnsignedVarint();
-        if (sizeL > Integer.MAX_VALUE) {
-            throw new me.bechberger.condensed.RIOException("Array size too large: " + sizeL);
+        if (sizeL < 0 || sizeL > Integer.MAX_VALUE) {
+            throw new me.bechberger.condensed.RIOException("Invalid array size: " + sizeL);
         }
         int size = (int) sizeL;
+        // a corrupt size must not allocate before the stream ends
+        int capacity = Math.min(size, CondensedInputStream.MAX_UNCHECKED_ALLOCATION);
         switch (embedding) {
             case INLINE, NULLABLE_INLINE -> {
-                List<R> list = new ArrayList<>(size);
+                List<R> list = new ArrayList<>(capacity);
                 for (int i = 0; i < size; i++) {
                     list.add(getValueType().readFrom(in, this, embedding));
                 }
                 return new ReadList<>(this, list);
             }
             case REFERENCE, REFERENCE_PER_TYPE -> {
-                List<Integer> ids = new ArrayList<>(size);
+                List<Integer> ids = new ArrayList<>(capacity);
                 for (int i = 0; i < size; i++) {
                     int val = getValueType().readReference(in, this, embedding);
                     ids.add(val == -1 ? null : val);

@@ -368,12 +368,14 @@ public class StructType<T, R> extends CondensedType<T, R> {
                         readInnerTypeSpecification(
                                 CondensedInputStream in, int id, String name, String description) {
                     long sizeL = in.readUnsignedVarint();
-                    if (sizeL > Integer.MAX_VALUE) {
+                    if (sizeL < 0 || sizeL > Integer.MAX_VALUE) {
                         throw new me.bechberger.condensed.RIOException(
-                                "Struct field count too large: " + sizeL);
+                                "Invalid struct field count: " + sizeL);
                     }
                     int size = (int) sizeL;
-                    List<Field<?, ?, ?>> fields = new ArrayList<>(size);
+                    List<Field<?, ?, ?>> fields =
+                            new ArrayList<>(
+                                    Math.min(size, CondensedInputStream.MAX_UNCHECKED_ALLOCATION));
                     for (int i = 0; i < size; i++) {
                         String fieldName = in.readString(null);
                         String fieldDescription = in.readString(null);

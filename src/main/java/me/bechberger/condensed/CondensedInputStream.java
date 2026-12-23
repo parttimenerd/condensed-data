@@ -47,6 +47,12 @@ public class CondensedInputStream extends InputStream {
 
     private Statistic statistic = new NoopStatistic();
 
+    /**
+     * Lengths and counts read from the stream up to this size are allocated directly; for larger
+     * ones (possibly corrupt) the memory grows with the data actually read
+     */
+    public static final int MAX_UNCHECKED_ALLOCATION = 1 << 16;
+
     public CondensedInputStream(InputStream inputStream) {
         this.universe = new Universe();
         this.typeCollection = new TypeCollection();
@@ -277,19 +283,29 @@ public class CondensedInputStream extends InputStream {
         try (var t = statistic.withWriteCauseContext(WriteCause.String)) {
             long bytesBefore = statistic.getBytes();
             long lengthL = readUnsignedVarint();
-            if (lengthL > Integer.MAX_VALUE) {
-                throw new RIOException("String length too large: " + lengthL);
+            if (lengthL < 0 || lengthL > Integer.MAX_VALUE) {
+                throw new RIOException("Invalid string length: " + lengthL);
             }
             int length = (int) lengthL;
             if (length == 0) {
                 statistic.recordString(statistic.getBytes() - bytesBefore);
                 return "";
             }
-            byte[] data = new byte[length];
+            byte[] data;
             try {
-                int res = read(data);
-                if (res != length) {
-                    throw new RIOException.UnexpectedEOFException();
+                if (length <= MAX_UNCHECKED_ALLOCATION) {
+                    data = new byte[length];
+                    int res = read(data);
+                    if (res != length) {
+                        throw new RIOException.UnexpectedEOFException();
+                    }
+                } else {
+                    // a corrupt length must not allocate gigabytes before the stream ends:
+                    // readNBytes grows its buffer with the bytes actually read
+                    data = readNBytes(length);
+                    if (data.length != length) {
+                        throw new RIOException.UnexpectedEOFException();
+                    }
                 }
             } catch (IOException e) {
                 throw new RIOException("Can't read string", e);

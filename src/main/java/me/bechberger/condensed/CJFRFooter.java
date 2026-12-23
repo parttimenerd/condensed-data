@@ -578,8 +578,12 @@ public record CJFRFooter(
     }
 
     private static String readString(DataInputStream in) throws IOException {
-        int length = (int) readUnsignedVarint(in);
-        if (length == 0) return "";
+        long lengthL = readUnsignedVarint(in);
+        if (lengthL == 0) return "";
+        if (lengthL < 0 || lengthL > in.available()) {
+            throw new IOException("Invalid string length " + lengthL);
+        }
+        int length = (int) lengthL;
         byte[] bytes = new byte[length];
         int read = in.read(bytes);
         if (read != length) throw new IOException("Unexpected EOF reading string");
