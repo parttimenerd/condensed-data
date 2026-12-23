@@ -57,8 +57,6 @@ depth, with line numbers and BCI).
   are dropped.
 - The order of events that are combined into one record (for example the ages of
   one GC) is the order in which they were stored, not the order of the source file.
-- `jdk.G1HeapRegionTypeChange` events are grouped per transition and do not store
-  a start time of their own (the event is off in `default.jfc` and `profile.jfc`).
 - Files written by a version before format version 3 contain
   `jdk.TenuringDistribution` events whose ages all share the first age's start
   time. They still inflate as before; that shift cannot be undone.
@@ -183,7 +181,7 @@ edit this table manually** — it is regenerated automatically by the test suite
 | removeTypeInformationFromStackFrames | no | no | yes |
 | removeUnnecessaryAddresses | no | yes | yes |
 | combineExceptionEvents | no | no | yes |
-| combineG1HeapRegionTypeChangeEvents | yes | yes | yes |
+| combineG1HeapRegionTypeChangeEvents | no | yes | yes |
 | combineBlockingEvents | no | no | yes |
 | combineThreadParkLossless | yes | yes | yes |
 | dropGCWorkerThreadFromGCPhaseParallel | no | no | yes |
@@ -206,7 +204,7 @@ default" refers to `default.jfc` and `profile.jfc` of the JDK (`gc=normal`).
 | `jdk.PromoteObjectInNewPLAB`, `jdk.PromoteObjectOutsidePLAB` | Per GC, grouped by object class, tenuring age, PLAB size and thread; object sizes are listed per group. | Not combined: every event is stored as is | Combined: per-event start times are replaced by the GC's time; sizes, class, age, thread and PLAB size stay | same as `default` | no (both; only matters if you enable them) |
 | `jdk.GCHeapSummary`, `jdk.G1HeapSummary`, `jdk.MetaspaceSummary`, `jdk.PSHeapSummary` | The Before GC and After GC events of one GC are stored as one record keyed by `when`. | Exact, each keeps its own start time | Exact start times (rounded to ms), sizes as bfloat16 | same as `default` | yes (both) |
 | `jdk.GCPhasePause*`, `jdk.GCPhaseConcurrent*`, `jdk.GCReferenceStatistics`, `jdk.ObjectCount*`, ... | Grouped per GC id and phase name, per-phase start time and thread are kept in the entries. | Exact | Exact up to ms resolution; too-short pauses dropped | same as `default` | yes (both) |
-| `jdk.G1HeapRegionTypeChange`, `jdk.G1HeapRegionInformation` | Grouped per next GC id and region transition. | Regions and fields exact; per-event start time of type changes is not stored | same | same | no (both) |
+| `jdk.G1HeapRegionTypeChange`, `jdk.G1HeapRegionInformation` | Grouped per next GC id and region transition. | `G1HeapRegionTypeChange` not combined (exact); `G1HeapRegionInformation` combined, exact | `G1HeapRegionTypeChange` combined per transition: per-event start times are not stored | same as `default` | no (both) |
 | `jdk.ThreadPark` | Grouped per parked class; each occurrence keeps start time, duration, thread, stack trace and timeout. | Exact | Exact (ms resolution) | Combined: only durations per parked class | yes (both) |
 | `jdk.ObjectAllocationSample` | `default`: grouped per (class, stack trace) with an array of weights. `reduced`: summed per class and next GC id. | Not combined | Per-event timestamps are lost, weights and stacks stay | Only the summed weight per class and GC remains | yes (both) |
 | `jdk.JavaExceptionThrow`, `jdk.JavaErrorThrow` | `reduced`: counted per exception class. | Not combined | Not combined | Count per class; message, thread, stack and times are lost | no (both) |

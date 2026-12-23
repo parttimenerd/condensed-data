@@ -27,7 +27,8 @@ public class LosslessGcEventsTest {
                     "jdk.GarbageCollection",
                     "jdk.GCPhasePause",
                     "jdk.GCPhasePauseLevel1",
-                    "jdk.GCHeapSummary");
+                    "jdk.GCHeapSummary",
+                    "jdk.G1HeapRegionTypeChange");
 
     static final List<String> OLD_FORMAT_TYPES =
             List.of(
@@ -44,10 +45,25 @@ public class LosslessGcEventsTest {
     private static List<String> dumps(Path file, List<String> types) throws Exception {
         List<String> lines = new ArrayList<>();
         for (var e : GcRecordingSupport.events(file, types)) {
+            if (e.getEventType().getName().equals("jdk.G1HeapRegionTypeChange")
+                    && GcRecordingSupport.dumpFull(e).contains("from={")
+                    && sameFromTo(e)) {
+                continue; // from == to: dropped by design in every preset
+            }
             lines.add(GcRecordingSupport.dumpFull(e));
         }
         Collections.sort(lines);
         return lines;
+    }
+
+    private static boolean sameFromTo(jdk.jfr.consumer.RecordedEvent e) {
+        String d = GcRecordingSupport.dumpFull(e);
+        int f = d.indexOf(" from={");
+        int t = d.indexOf(" to={");
+        if (f < 0 || t < 0) {
+            return false;
+        }
+        return d.substring(f + 6, t).equals(d.substring(t + 4, d.indexOf(" index=", t)));
     }
 
     @Test
@@ -65,6 +81,9 @@ public class LosslessGcEventsTest {
     public void losslessKeepsPlabPromotionEventsUncombined() {
         assertFalse(Configuration.LOSSLESS.combinePLABPromotionEvents());
         assertTrue(Configuration.DEFAULT.combinePLABPromotionEvents());
+        assertFalse(Configuration.LOSSLESS.combineG1HeapRegionTypeChangeEvents());
+        assertTrue(Configuration.DEFAULT.combineG1HeapRegionTypeChangeEvents());
+        assertTrue(Configuration.REDUCED.combineG1HeapRegionTypeChangeEvents());
         assertTrue(Configuration.REDUCED.combinePLABPromotionEvents());
     }
 

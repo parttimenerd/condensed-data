@@ -28,7 +28,8 @@ final class GcRecordingSupport {
                     "jdk.GCPhasePauseLevel1",
                     "jdk.GCHeapSummary",
                     "jdk.YoungGarbageCollection",
-                    "jdk.G1GarbageCollection");
+                    "jdk.G1GarbageCollection",
+                    "jdk.G1HeapRegionTypeChange");
 
     static volatile Object sink;
 

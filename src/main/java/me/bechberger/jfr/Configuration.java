@@ -121,7 +121,6 @@ public record Configuration(
                     .withIgnoreUnnecessaryEvents(true)
                     .withUseSpecificHashesAndRefs(true)
                     .withCombineEventsWithoutDataLoss(true)
-                    .withCombineG1HeapRegionTypeChangeEvents(true)
                     .withCombineThreadParkLossless(true)
                     .withCombineGCHeapSummaryPairs(true);
 
@@ -135,6 +134,8 @@ public record Configuration(
                     .withIgnoreZeroSizedTenuredAges(true)
                     // rewrites the per-event start times, so not part of the lossless preset
                     .withCombinePLABPromotionEvents(true)
+                    // no per-event start times, so not part of the lossless preset
+                    .withCombineG1HeapRegionTypeChangeEvents(true)
                     .withRemoveBCIAndLineNumberFromStackFrames(true)
                     .withRemoveUnnecessaryAddresses(true)
                     .withCombineObjectAllocationSampleLossless(true)
@@ -162,6 +163,7 @@ public record Configuration(
                     .withTimeStampTicksPerSecond(1_000_000)
                     .withDurationTicksPerSecond(1_000_000)
                     .withCombinePLABPromotionEvents(true)
+                    .withCombineG1HeapRegionTypeChangeEvents(true)
                     .withCombineObjectAllocationSampleEvents(false)
                     .withCombineObjectAllocationSampleLossless(false)
                     .withCombineExceptionEvents(false)
