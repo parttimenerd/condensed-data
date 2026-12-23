@@ -46,7 +46,6 @@ public class LosslessGcEventsTest {
         List<String> lines = new ArrayList<>();
         for (var e : GcRecordingSupport.events(file, types)) {
             if (e.getEventType().getName().equals("jdk.G1HeapRegionTypeChange")
-                    && GcRecordingSupport.dumpFull(e).contains("from={")
                     && sameFromTo(e)) {
                 continue; // from == to: dropped by design in every preset
             }
@@ -56,14 +55,14 @@ public class LosslessGcEventsTest {
         return lines;
     }
 
+    /**
+     * from/to are a nested object on newer JDKs and a plain string on older ones (JDK 21), so
+     * compare their rendered values instead of parsing the dump.
+     */
     private static boolean sameFromTo(jdk.jfr.consumer.RecordedEvent e) {
-        String d = GcRecordingSupport.dumpFull(e);
-        int f = d.indexOf(" from={");
-        int t = d.indexOf(" to={");
-        if (f < 0 || t < 0) {
-            return false;
-        }
-        return d.substring(f + 6, t).equals(d.substring(t + 4, d.indexOf(" index=", t)));
+        Object from = e.getValue("from");
+        Object to = e.getValue("to");
+        return String.valueOf(from).equals(String.valueOf(to));
     }
 
     @Test
@@ -74,7 +73,27 @@ public class LosslessGcEventsTest {
                 "recording has no tenuring events");
         Path cjfr = GcRecordingSupport.condense(jfr, dir.resolve("l.cjfr"), Configuration.LOSSLESS);
         Path inflated = GcRecordingSupport.inflate(cjfr, dir.resolve("l.jfr"));
-        assertEquals(expected, dumps(inflated, EXACT));
+        assertSameLines(expected, dumps(inflated, EXACT));
+    }
+
+    /** Like assertEquals on lists, but reports only the differing lines (capped) with counts. */
+    private static void assertSameLines(List<String> expected, List<String> actual) {
+        if (expected.equals(actual)) {
+            return;
+        }
+        var missing = new ArrayList<>(expected);
+        actual.forEach(missing::remove);
+        var extra = new ArrayList<>(actual);
+        expected.forEach(extra::remove);
+        fail(
+                "expected %d lines, got %d; %d missing (first: %s); %d unexpected (first: %s)"
+                        .formatted(
+                                expected.size(),
+                                actual.size(),
+                                missing.size(),
+                                missing.subList(0, Math.min(5, missing.size())),
+                                extra.size(),
+                                extra.subList(0, Math.min(5, extra.size()))));
     }
 
     @Test
