@@ -19,6 +19,7 @@ import me.bechberger.condensed.stats.WriteMode;
 import me.bechberger.condensed.types.CondensedType;
 import me.bechberger.condensed.types.Reductions;
 import me.bechberger.condensed.types.TypeCollection;
+import me.bechberger.femtolz4.LZ4Exception;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -384,6 +385,10 @@ public class CondensedInputStream extends InputStream {
             return result;
         } catch (IOException e) {
             return -1; // end of stream
+        } catch (LZ4Exception e) {
+            // the LZ4 frame decoder reports a truncated (or corrupt) frame with an unchecked
+            // exception: report it like any other early end, so readers can keep the events read
+            throw new RIOException.UnexpectedEOFException(e);
         }
     }
 
