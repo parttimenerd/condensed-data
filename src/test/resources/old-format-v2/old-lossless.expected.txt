@@ -1,0 +1,237 @@
+jdk.GCHeapSummary start=1798019668.571558000 gcId=1 when=Before GC heapSpace=<obj> heapUsed=13034808
+jdk.GCHeapSummary start=1798019668.572923875 gcId=1 when=After GC heapSpace=<obj> heapUsed=5058272
+jdk.TenuringDistribution start=1798019668.572915459 gcId=1 age=1 size=579992
+jdk.TenuringDistribution start=1798019668.572915459 gcId=1 age=2 size=3062832
+jdk.TenuringDistribution start=1798019668.572915459 gcId=1 age=3 size=0
+jdk.TenuringDistribution start=1798019668.572915459 gcId=1 age=4 size=0
+jdk.TenuringDistribution start=1798019668.572915459 gcId=1 age=5 size=0
+jdk.TenuringDistribution start=1798019668.572915459 gcId=1 age=6 size=0
+jdk.TenuringDistribution start=1798019668.572915459 gcId=1 age=7 size=0
+jdk.TenuringDistribution start=1798019668.572915459 gcId=1 age=8 size=0
+jdk.TenuringDistribution start=1798019668.572915459 gcId=1 age=9 size=0
+jdk.TenuringDistribution start=1798019668.572915459 gcId=1 age=10 size=0
+jdk.TenuringDistribution start=1798019668.572915459 gcId=1 age=11 size=0
+jdk.TenuringDistribution start=1798019668.572915459 gcId=1 age=12 size=0
+jdk.TenuringDistribution start=1798019668.572915459 gcId=1 age=13 size=0
+jdk.TenuringDistribution start=1798019668.572915459 gcId=1 age=14 size=0
+jdk.TenuringDistribution start=1798019668.572915459 gcId=1 age=15 size=0
+jdk.GCHeapSummary start=1798019668.573376334 gcId=2 when=Before GC heapSpace=<obj> heapUsed=5058272
+jdk.GCHeapSummary start=1798019668.579497125 gcId=2 when=After GC heapSpace=<obj> heapUsed=6958936
+jdk.TenuringDistribution start=1798019668.579484917 gcId=2 age=1 size=579992
+jdk.TenuringDistribution start=1798019668.579484917 gcId=2 age=2 size=3062832
+jdk.TenuringDistribution start=1798019668.579484917 gcId=2 age=3 size=0
+jdk.TenuringDistribution start=1798019668.579484917 gcId=2 age=4 size=0
+jdk.TenuringDistribution start=1798019668.579484917 gcId=2 age=5 size=0
+jdk.TenuringDistribution start=1798019668.579484917 gcId=2 age=6 size=0
+jdk.TenuringDistribution start=1798019668.579484917 gcId=2 age=7 size=0
+jdk.TenuringDistribution start=1798019668.579484917 gcId=2 age=8 size=0
+jdk.TenuringDistribution start=1798019668.579484917 gcId=2 age=9 size=0
+jdk.TenuringDistribution start=1798019668.579484917 gcId=2 age=10 size=0
+jdk.TenuringDistribution start=1798019668.579484917 gcId=2 age=11 size=0
+jdk.TenuringDistribution start=1798019668.579484917 gcId=2 age=12 size=0
+jdk.TenuringDistribution start=1798019668.579484917 gcId=2 age=13 size=0
+jdk.TenuringDistribution start=1798019668.579484917 gcId=2 age=14 size=0
+jdk.TenuringDistribution start=1798019668.579484917 gcId=2 age=15 size=0
+jdk.GCHeapSummary start=1798019668.580777584 gcId=3 when=Before GC heapSpace=<obj> heapUsed=6958936
+jdk.GCHeapSummary start=1798019668.586672750 gcId=3 when=After GC heapSpace=<obj> heapUsed=9344992
+jdk.TenuringDistribution start=1798019668.586660042 gcId=3 age=1 size=579992
+jdk.TenuringDistribution start=1798019668.586660042 gcId=3 age=2 size=3062832
+jdk.TenuringDistribution start=1798019668.586660042 gcId=3 age=3 size=0
+jdk.TenuringDistribution start=1798019668.586660042 gcId=3 age=4 size=0
+jdk.TenuringDistribution start=1798019668.586660042 gcId=3 age=5 size=0
+jdk.TenuringDistribution start=1798019668.586660042 gcId=3 age=6 size=0
+jdk.TenuringDistribution start=1798019668.586660042 gcId=3 age=7 size=0
+jdk.TenuringDistribution start=1798019668.586660042 gcId=3 age=8 size=0
+jdk.TenuringDistribution start=1798019668.586660042 gcId=3 age=9 size=0
+jdk.TenuringDistribution start=1798019668.586660042 gcId=3 age=10 size=0
+jdk.TenuringDistribution start=1798019668.586660042 gcId=3 age=11 size=0
+jdk.TenuringDistribution start=1798019668.586660042 gcId=3 age=12 size=0
+jdk.TenuringDistribution start=1798019668.586660042 gcId=3 age=13 size=0
+jdk.TenuringDistribution start=1798019668.586660042 gcId=3 age=14 size=0
+jdk.TenuringDistribution start=1798019668.586660042 gcId=3 age=15 size=0
+jdk.GCHeapSummary start=1798019668.588462125 gcId=4 when=Before GC heapSpace=<obj> heapUsed=9344992
+jdk.GCHeapSummary start=1798019668.593896792 gcId=4 when=After GC heapSpace=<obj> heapUsed=9209464
+jdk.GCHeapSummary start=1798019668.594948042 gcId=5 when=Before GC heapSpace=<obj> heapUsed=9209464
+jdk.GCHeapSummary start=1798019668.599693417 gcId=5 when=After GC heapSpace=<obj> heapUsed=11594688
+jdk.GCHeapSummary start=1798019668.599970667 gcId=6 when=Before GC heapSpace=<obj> heapUsed=11594688
+jdk.GCHeapSummary start=1798019668.605788084 gcId=6 when=After GC heapSpace=<obj> heapUsed=11463320
+jdk.GCHeapSummary start=1798019668.606085334 gcId=7 when=Before GC heapSpace=<obj> heapUsed=11463320
+jdk.GCHeapSummary start=1798019668.610917792 gcId=7 when=After GC heapSpace=<obj> heapUsed=9222440
+jdk.GCHeapSummary start=1798019668.611095792 gcId=8 when=Before GC heapSpace=<obj> heapUsed=9222440
+jdk.GCHeapSummary start=1798019668.615575625 gcId=8 when=After GC heapSpace=<obj> heapUsed=11607608
+jdk.GCHeapSummary start=1798019668.615860209 gcId=9 when=Before GC heapSpace=<obj> heapUsed=11607608
+jdk.GCHeapSummary start=1798019668.620381417 gcId=9 when=After GC heapSpace=<obj> heapUsed=11463752
+jdk.GCHeapSummary start=1798019668.620606417 gcId=10 when=Before GC heapSpace=<obj> heapUsed=11463752
+jdk.GCHeapSummary start=1798019668.625050959 gcId=10 when=After GC heapSpace=<obj> heapUsed=9222872
+jdk.GCHeapSummary start=1798019668.625242167 gcId=11 when=Before GC heapSpace=<obj> heapUsed=9222872
+jdk.GCHeapSummary start=1798019668.629805417 gcId=11 when=After GC heapSpace=<obj> heapUsed=11608040
+jdk.GCHeapSummary start=1798019668.630058792 gcId=12 when=Before GC heapSpace=<obj> heapUsed=11608040
+jdk.GCHeapSummary start=1798019668.634330667 gcId=12 when=After GC heapSpace=<obj> heapUsed=11464184
+jdk.GCHeapSummary start=1798019668.634529667 gcId=13 when=Before GC heapSpace=<obj> heapUsed=11464184
+jdk.GCHeapSummary start=1798019668.638745042 gcId=13 when=After GC heapSpace=<obj> heapUsed=9223304
+jdk.PromoteObjectInNewPLAB start=1798019668.571709834 eventThread=<obj> gcId=1 objectClass=<obj> objectSize=32 tenuringAge=1 tenured=false plabSize=216832
+jdk.PromoteObjectInNewPLAB start=1798019668.571709834 eventThread=<obj> gcId=1 objectClass=<obj> objectSize=656 tenuringAge=1 tenured=false plabSize=216832
+jdk.PromoteObjectInNewPLAB start=1798019668.571709834 eventThread=<obj> gcId=1 objectClass=<obj> objectSize=61792 tenuringAge=1 tenured=false plabSize=216832
+jdk.PromoteObjectInNewPLAB start=1798019668.571709834 eventThread=<obj> gcId=1 objectClass=<obj> objectSize=9704 tenuringAge=1 tenured=false plabSize=216832
+jdk.PromoteObjectInNewPLAB start=1798019668.571709834 eventThread=<obj> gcId=1 objectClass=<obj> objectSize=656 tenuringAge=1 tenured=false plabSize=216832
+jdk.PromoteObjectInNewPLAB start=1798019668.571709834 eventThread=<obj> gcId=1 objectClass=<obj> objectSize=16 tenuringAge=1 tenured=false plabSize=216832
+jdk.PromoteObjectInNewPLAB start=1798019668.571709834 eventThread=<obj> gcId=1 objectClass=<obj> objectSize=40 tenuringAge=0 tenured=false plabSize=216832
+jdk.PromoteObjectInNewPLAB start=1798019668.571709834 eventThread=<obj> gcId=1 objectClass=<obj> objectSize=128 tenuringAge=1 tenured=false plabSize=216832
+jdk.PromoteObjectInNewPLAB start=1798019668.571709834 eventThread=<obj> gcId=1 objectClass=<obj> objectSize=24 tenuringAge=1 tenured=false plabSize=216832
+jdk.PromoteObjectInNewPLAB start=1798019668.571709834 eventThread=<obj> gcId=1 objectClass=<obj> objectSize=16 tenuringAge=1 tenured=false plabSize=216832
+jdk.PromoteObjectInNewPLAB start=1798019668.571709834 eventThread=<obj> gcId=1 objectClass=<obj> objectSize=144 tenuringAge=0 tenured=false plabSize=216832
+jdk.PromoteObjectInNewPLAB start=1798019668.571709834 eventThread=<obj> gcId=1 objectClass=<obj> objectSize=112 tenuringAge=1 tenured=false plabSize=216832
+jdk.PromoteObjectInNewPLAB start=1798019668.571709834 eventThread=<obj> gcId=1 objectClass=<obj> objectSize=32 tenuringAge=1 tenured=false plabSize=216832
+jdk.PromoteObjectInNewPLAB start=1798019668.571709834 eventThread=<obj> gcId=1 objectClass=<obj> objectSize=5184 tenuringAge=1 tenured=false plabSize=216832
+jdk.PromoteObjectOutsidePLAB start=1798019668.571764584 eventThread=<obj> gcId=1 objectClass=<obj> objectSize=815784 tenuringAge=1 tenured=false
+jdk.PromoteObjectOutsidePLAB start=1798019668.571764584 eventThread=<obj> gcId=1 objectClass=<obj> objectSize=84264 tenuringAge=1 tenured=false
+jdk.TenuringDistribution start=1798019668.593883167 gcId=4 age=1 size=579992
+jdk.TenuringDistribution start=1798019668.593883167 gcId=4 age=2 size=3062832
+jdk.TenuringDistribution start=1798019668.593883167 gcId=4 age=3 size=0
+jdk.TenuringDistribution start=1798019668.593883167 gcId=4 age=4 size=0
+jdk.TenuringDistribution start=1798019668.593883167 gcId=4 age=5 size=0
+jdk.TenuringDistribution start=1798019668.593883167 gcId=4 age=6 size=0
+jdk.TenuringDistribution start=1798019668.593883167 gcId=4 age=7 size=0
+jdk.TenuringDistribution start=1798019668.593883167 gcId=4 age=8 size=0
+jdk.TenuringDistribution start=1798019668.593883167 gcId=4 age=9 size=0
+jdk.TenuringDistribution start=1798019668.593883167 gcId=4 age=10 size=0
+jdk.TenuringDistribution start=1798019668.593883167 gcId=4 age=11 size=0
+jdk.TenuringDistribution start=1798019668.593883167 gcId=4 age=12 size=0
+jdk.TenuringDistribution start=1798019668.593883167 gcId=4 age=13 size=0
+jdk.TenuringDistribution start=1798019668.593883167 gcId=4 age=14 size=0
+jdk.TenuringDistribution start=1798019668.593883167 gcId=4 age=15 size=0
+jdk.TenuringDistribution start=1798019668.599680459 gcId=5 age=1 size=579992
+jdk.TenuringDistribution start=1798019668.599680459 gcId=5 age=2 size=3062832
+jdk.TenuringDistribution start=1798019668.599680459 gcId=5 age=3 size=0
+jdk.TenuringDistribution start=1798019668.599680459 gcId=5 age=4 size=0
+jdk.TenuringDistribution start=1798019668.599680459 gcId=5 age=5 size=0
+jdk.TenuringDistribution start=1798019668.599680459 gcId=5 age=6 size=0
+jdk.TenuringDistribution start=1798019668.599680459 gcId=5 age=7 size=0
+jdk.TenuringDistribution start=1798019668.599680459 gcId=5 age=8 size=0
+jdk.TenuringDistribution start=1798019668.599680459 gcId=5 age=9 size=0
+jdk.TenuringDistribution start=1798019668.599680459 gcId=5 age=10 size=0
+jdk.TenuringDistribution start=1798019668.599680459 gcId=5 age=11 size=0
+jdk.TenuringDistribution start=1798019668.599680459 gcId=5 age=12 size=0
+jdk.TenuringDistribution start=1798019668.599680459 gcId=5 age=13 size=0
+jdk.TenuringDistribution start=1798019668.599680459 gcId=5 age=14 size=0
+jdk.TenuringDistribution start=1798019668.599680459 gcId=5 age=15 size=0
+jdk.TenuringDistribution start=1798019668.605768834 gcId=6 age=1 size=579992
+jdk.TenuringDistribution start=1798019668.605768834 gcId=6 age=2 size=3062832
+jdk.TenuringDistribution start=1798019668.605768834 gcId=6 age=3 size=0
+jdk.TenuringDistribution start=1798019668.605768834 gcId=6 age=4 size=0
+jdk.TenuringDistribution start=1798019668.605768834 gcId=6 age=5 size=0
+jdk.TenuringDistribution start=1798019668.605768834 gcId=6 age=6 size=0
+jdk.TenuringDistribution start=1798019668.605768834 gcId=6 age=7 size=0
+jdk.TenuringDistribution start=1798019668.605768834 gcId=6 age=8 size=0
+jdk.TenuringDistribution start=1798019668.605768834 gcId=6 age=9 size=0
+jdk.TenuringDistribution start=1798019668.605768834 gcId=6 age=10 size=0
+jdk.TenuringDistribution start=1798019668.605768834 gcId=6 age=11 size=0
+jdk.TenuringDistribution start=1798019668.605768834 gcId=6 age=12 size=0
+jdk.TenuringDistribution start=1798019668.605768834 gcId=6 age=13 size=0
+jdk.TenuringDistribution start=1798019668.605768834 gcId=6 age=14 size=0
+jdk.TenuringDistribution start=1798019668.605768834 gcId=6 age=15 size=0
+jdk.TenuringDistribution start=1798019668.610905000 gcId=7 age=1 size=579992
+jdk.TenuringDistribution start=1798019668.610905000 gcId=7 age=2 size=3062832
+jdk.TenuringDistribution start=1798019668.610905000 gcId=7 age=3 size=0
+jdk.TenuringDistribution start=1798019668.610905000 gcId=7 age=4 size=0
+jdk.TenuringDistribution start=1798019668.610905000 gcId=7 age=5 size=0
+jdk.TenuringDistribution start=1798019668.610905000 gcId=7 age=6 size=0
+jdk.TenuringDistribution start=1798019668.610905000 gcId=7 age=7 size=0
+jdk.TenuringDistribution start=1798019668.610905000 gcId=7 age=8 size=0
+jdk.TenuringDistribution start=1798019668.610905000 gcId=7 age=9 size=0
+jdk.TenuringDistribution start=1798019668.610905000 gcId=7 age=10 size=0
+jdk.TenuringDistribution start=1798019668.610905000 gcId=7 age=11 size=0
+jdk.TenuringDistribution start=1798019668.610905000 gcId=7 age=12 size=0
+jdk.TenuringDistribution start=1798019668.610905000 gcId=7 age=13 size=0
+jdk.TenuringDistribution start=1798019668.610905000 gcId=7 age=14 size=0
+jdk.TenuringDistribution start=1798019668.610905000 gcId=7 age=15 size=0
+jdk.TenuringDistribution start=1798019668.615565292 gcId=8 age=1 size=579992
+jdk.TenuringDistribution start=1798019668.615565292 gcId=8 age=2 size=3062832
+jdk.TenuringDistribution start=1798019668.615565292 gcId=8 age=3 size=0
+jdk.TenuringDistribution start=1798019668.615565292 gcId=8 age=4 size=0
+jdk.TenuringDistribution start=1798019668.615565292 gcId=8 age=5 size=0
+jdk.TenuringDistribution start=1798019668.615565292 gcId=8 age=6 size=0
+jdk.TenuringDistribution start=1798019668.615565292 gcId=8 age=7 size=0
+jdk.TenuringDistribution start=1798019668.615565292 gcId=8 age=8 size=0
+jdk.TenuringDistribution start=1798019668.615565292 gcId=8 age=9 size=0
+jdk.TenuringDistribution start=1798019668.615565292 gcId=8 age=10 size=0
+jdk.TenuringDistribution start=1798019668.615565292 gcId=8 age=11 size=0
+jdk.TenuringDistribution start=1798019668.615565292 gcId=8 age=12 size=0
+jdk.TenuringDistribution start=1798019668.615565292 gcId=8 age=13 size=0
+jdk.TenuringDistribution start=1798019668.615565292 gcId=8 age=14 size=0
+jdk.TenuringDistribution start=1798019668.615565292 gcId=8 age=15 size=0
+jdk.TenuringDistribution start=1798019668.620367584 gcId=9 age=1 size=579992
+jdk.TenuringDistribution start=1798019668.620367584 gcId=9 age=2 size=3062832
+jdk.TenuringDistribution start=1798019668.620367584 gcId=9 age=3 size=0
+jdk.TenuringDistribution start=1798019668.620367584 gcId=9 age=4 size=0
+jdk.TenuringDistribution start=1798019668.620367584 gcId=9 age=5 size=0
+jdk.TenuringDistribution start=1798019668.620367584 gcId=9 age=6 size=0
+jdk.TenuringDistribution start=1798019668.620367584 gcId=9 age=7 size=0
+jdk.TenuringDistribution start=1798019668.620367584 gcId=9 age=8 size=0
+jdk.TenuringDistribution start=1798019668.620367584 gcId=9 age=9 size=0
+jdk.TenuringDistribution start=1798019668.620367584 gcId=9 age=10 size=0
+jdk.TenuringDistribution start=1798019668.620367584 gcId=9 age=11 size=0
+jdk.TenuringDistribution start=1798019668.620367584 gcId=9 age=12 size=0
+jdk.TenuringDistribution start=1798019668.620367584 gcId=9 age=13 size=0
+jdk.TenuringDistribution start=1798019668.620367584 gcId=9 age=14 size=0
+jdk.TenuringDistribution start=1798019668.620367584 gcId=9 age=15 size=0
+jdk.TenuringDistribution start=1798019668.625038209 gcId=10 age=1 size=579992
+jdk.TenuringDistribution start=1798019668.625038209 gcId=10 age=2 size=3062832
+jdk.TenuringDistribution start=1798019668.625038209 gcId=10 age=3 size=0
+jdk.TenuringDistribution start=1798019668.625038209 gcId=10 age=4 size=0
+jdk.TenuringDistribution start=1798019668.625038209 gcId=10 age=5 size=0
+jdk.TenuringDistribution start=1798019668.625038209 gcId=10 age=6 size=0
+jdk.TenuringDistribution start=1798019668.625038209 gcId=10 age=7 size=0
+jdk.TenuringDistribution start=1798019668.625038209 gcId=10 age=8 size=0
+jdk.TenuringDistribution start=1798019668.625038209 gcId=10 age=9 size=0
+jdk.TenuringDistribution start=1798019668.625038209 gcId=10 age=10 size=0
+jdk.TenuringDistribution start=1798019668.625038209 gcId=10 age=11 size=0
+jdk.TenuringDistribution start=1798019668.625038209 gcId=10 age=12 size=0
+jdk.TenuringDistribution start=1798019668.625038209 gcId=10 age=13 size=0
+jdk.TenuringDistribution start=1798019668.625038209 gcId=10 age=14 size=0
+jdk.TenuringDistribution start=1798019668.625038209 gcId=10 age=15 size=0
+jdk.TenuringDistribution start=1798019668.629792667 gcId=11 age=1 size=579992
+jdk.TenuringDistribution start=1798019668.629792667 gcId=11 age=2 size=3062832
+jdk.TenuringDistribution start=1798019668.629792667 gcId=11 age=3 size=0
+jdk.TenuringDistribution start=1798019668.629792667 gcId=11 age=4 size=0
+jdk.TenuringDistribution start=1798019668.629792667 gcId=11 age=5 size=0
+jdk.TenuringDistribution start=1798019668.629792667 gcId=11 age=6 size=0
+jdk.TenuringDistribution start=1798019668.629792667 gcId=11 age=7 size=0
+jdk.TenuringDistribution start=1798019668.629792667 gcId=11 age=8 size=0
+jdk.TenuringDistribution start=1798019668.629792667 gcId=11 age=9 size=0
+jdk.TenuringDistribution start=1798019668.629792667 gcId=11 age=10 size=0
+jdk.TenuringDistribution start=1798019668.629792667 gcId=11 age=11 size=0
+jdk.TenuringDistribution start=1798019668.629792667 gcId=11 age=12 size=0
+jdk.TenuringDistribution start=1798019668.629792667 gcId=11 age=13 size=0
+jdk.TenuringDistribution start=1798019668.629792667 gcId=11 age=14 size=0
+jdk.TenuringDistribution start=1798019668.629792667 gcId=11 age=15 size=0
+jdk.TenuringDistribution start=1798019668.634319750 gcId=12 age=1 size=579992
+jdk.TenuringDistribution start=1798019668.634319750 gcId=12 age=2 size=3062832
+jdk.TenuringDistribution start=1798019668.634319750 gcId=12 age=3 size=0
+jdk.TenuringDistribution start=1798019668.634319750 gcId=12 age=4 size=0
+jdk.TenuringDistribution start=1798019668.634319750 gcId=12 age=5 size=0
+jdk.TenuringDistribution start=1798019668.634319750 gcId=12 age=6 size=0
+jdk.TenuringDistribution start=1798019668.634319750 gcId=12 age=7 size=0
+jdk.TenuringDistribution start=1798019668.634319750 gcId=12 age=8 size=0
+jdk.TenuringDistribution start=1798019668.634319750 gcId=12 age=9 size=0
+jdk.TenuringDistribution start=1798019668.634319750 gcId=12 age=10 size=0
+jdk.TenuringDistribution start=1798019668.634319750 gcId=12 age=11 size=0
+jdk.TenuringDistribution start=1798019668.634319750 gcId=12 age=12 size=0
+jdk.TenuringDistribution start=1798019668.634319750 gcId=12 age=13 size=0
+jdk.TenuringDistribution start=1798019668.634319750 gcId=12 age=14 size=0
+jdk.TenuringDistribution start=1798019668.634319750 gcId=12 age=15 size=0
+jdk.TenuringDistribution start=1798019668.638738459 gcId=13 age=1 size=579992
+jdk.TenuringDistribution start=1798019668.638738459 gcId=13 age=2 size=3062832
+jdk.TenuringDistribution start=1798019668.638738459 gcId=13 age=3 size=0
+jdk.TenuringDistribution start=1798019668.638738459 gcId=13 age=4 size=0
+jdk.TenuringDistribution start=1798019668.638738459 gcId=13 age=5 size=0
+jdk.TenuringDistribution start=1798019668.638738459 gcId=13 age=6 size=0
+jdk.TenuringDistribution start=1798019668.638738459 gcId=13 age=7 size=0
+jdk.TenuringDistribution start=1798019668.638738459 gcId=13 age=8 size=0
+jdk.TenuringDistribution start=1798019668.638738459 gcId=13 age=9 size=0
+jdk.TenuringDistribution start=1798019668.638738459 gcId=13 age=10 size=0
+jdk.TenuringDistribution start=1798019668.638738459 gcId=13 age=11 size=0
+jdk.TenuringDistribution start=1798019668.638738459 gcId=13 age=12 size=0
+jdk.TenuringDistribution start=1798019668.638738459 gcId=13 age=13 size=0
+jdk.TenuringDistribution start=1798019668.638738459 gcId=13 age=14 size=0
+jdk.TenuringDistribution start=1798019668.638738459 gcId=13 age=15 size=0

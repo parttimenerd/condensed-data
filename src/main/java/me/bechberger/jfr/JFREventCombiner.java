@@ -1112,21 +1112,63 @@ public class JFREventCombiner extends EventCombiner {
         }
     }
 
-    /** Throws away the thread id and the PLAB size */
+    /**
+     * Merges the per-age jdk.TenuringDistribution events of one GC.
+     *
+     * <p>With nanosecond timestamps (lossless) every age additionally stores its start time as a
+     * zigzag varint delta (ns) relative to the first event, so inflate restores the exact times
+     * (format version 3). Other configurations write the size only (unchanged layout).
+     */
     static class TenuringDistributionCombiner extends GCIdBasedCombiner {
+
+        /** Start time of the first event of the GC that is currently being combined. */
+        private final Instant[] firstStart;
 
         public TenuringDistributionCombiner(
                 String typeName, Configuration configuration, BasicJFRWriter basicJFRWriter) {
+            this(typeName, configuration, basicJFRWriter, new Instant[1]);
+        }
+
+        private TenuringDistributionCombiner(
+                String typeName,
+                Configuration configuration,
+                BasicJFRWriter basicJFRWriter,
+                Instant[] firstStart) {
             super(
                     typeName,
                     configuration,
                     basicJFRWriter,
-                    createValueDefinition(basicJFRWriter, configuration));
+                    createValueDefinition(basicJFRWriter, configuration, firstStart));
+            this.firstStart = firstStart;
         }
 
-        @SuppressWarnings("unchecked")
+        static boolean storesStartTimes(Configuration configuration) {
+            return configuration.timeStampTicksPerSecond() >= 1_000_000_000L;
+        }
+
+        @Override
+        public GCIdState createInitialState(GCIdToken token, RecordedEvent event) {
+            firstStart[0] = event.getStartTime();
+            return super.createInitialState(token, event);
+        }
+
+        @Override
+        public void combine(GCIdToken token, GCIdState state, RecordedEvent event) {
+            firstStart[0] = state.startTime();
+            super.combine(token, state, event);
+        }
+
+        static long zigzag(long v) {
+            return (v << 1) ^ (v >> 63);
+        }
+
+        static long unzigzag(long v) {
+            return (v >>> 1) ^ -(v & 1);
+        }
+
+        @SuppressWarnings({"unchecked", "rawtypes"})
         private static MapValue<RecordedEvent, ?, ?> createValueDefinition(
-                BasicJFRWriter basicJFRWriter, Configuration configuration) {
+                BasicJFRWriter basicJFRWriter, Configuration configuration, Instant[] firstStart) {
 
             // age -> distribution size
 
@@ -1136,19 +1178,72 @@ public class JFREventCombiner extends EventCombiner {
                                     (CondensedType<Long, Long>)
                                             basicJFRWriter.getTypeCached(
                                                     eventType.getField("size"));
-            return new MapValue<>(
+            MapPartValue<RecordedEvent, Long> ageKey =
                     new MapPartValue<>(
                             "age",
                             (out, eventType) -> out.writeAndStoreType(VarIntType::new),
-                            e -> e.getLong("age")),
-                    new SingleValue<>(
-                            new MapPartValue<>("size", objectSizeCreator, e -> e.getLong("size")),
-                            Long::sum,
-                            () -> 0L),
+                            e -> e.getLong("age"));
+            if (!storesStartTimes(configuration)) {
+                return new MapValue<>(
+                        ageKey,
+                        new SingleValue<>(
+                                new MapPartValue<>(
+                                        "size", objectSizeCreator, e -> e.getLong("size")),
+                                Long::sum,
+                                () -> 0L),
+                        map ->
+                                configuration.ignoreZeroSizedTenuredAges()
+                                        ? map.entrySet().stream()
+                                                .filter(e -> e.getValue() != 0L)
+                                                .toList()
+                                        : new ArrayList<>(map.entrySet()));
+            }
+            // value: long[]{size, zigzag(start - firstStart in ns)}
+            MapPartValue<RecordedEvent, long[]> sizeAndDelta =
+                    new MapPartValue<RecordedEvent, long[]>(
+                            "ageEntry",
+                            (out, eventType) -> {
+                                CondensedType<Long, Long> sizeType =
+                                        objectSizeCreator.apply(out, eventType);
+                                CondensedType<Long, Long> deltaType =
+                                        out.writeAndStoreType(VarIntType::new);
+                                return (CondensedType)
+                                        out.writeAndStoreType(
+                                                id ->
+                                                        new StructType<long[], ReadStruct>(
+                                                                id,
+                                                                "TenuringAgeEntry",
+                                                                List.of(
+                                                                        new Field<
+                                                                                long[], Long, Long>(
+                                                                                "size", "",
+                                                                                sizeType,
+                                                                                v -> v[0]),
+                                                                        new Field<
+                                                                                long[], Long, Long>(
+                                                                                "startDelta",
+                                                                                "",
+                                                                                deltaType,
+                                                                                v -> v[1]))));
+                            },
+                            e ->
+                                    new long[] {
+                                        e.getLong("size"),
+                                        zigzag(
+                                                java.time.temporal.ChronoUnit.NANOS.between(
+                                                        firstStart[0], e.getStartTime()))
+                                    });
+            return new MapValue<RecordedEvent, Long, long[]>(
+                    ageKey,
+                    new SingleValue<RecordedEvent, long[]>(
+                            sizeAndDelta,
+                            // sum the sizes, keep the first start delta
+                            (a, b) -> a == null ? b : new long[] {a[0] + b[0], a[1]},
+                            () -> null),
                     map ->
                             configuration.ignoreZeroSizedTenuredAges()
                                     ? map.entrySet().stream()
-                                            .filter(e -> e.getValue() != 0L)
+                                            .filter(e -> e.getValue()[0] != 0L)
                                             .toList()
                                     : new ArrayList<>(map.entrySet()));
         }
@@ -1167,8 +1262,23 @@ public class JFREventCombiner extends EventCombiner {
                 ReadStruct combinedReadEvent,
                 EventBuilder<E, ?> builder) {
             builder.put("gcId").addStandardFieldsIfNeeded();
-            return combinedReadEvent.asMapEntryList("age").stream()
-                    .map(e -> builder.put("age", "size", e).build())
+            Instant first = combinedReadEvent.getInstant("startTime");
+            return combinedReadEvent.<Object, Object>asMapEntryList("age").stream()
+                    .map(
+                            e -> {
+                                builder.put("age", e.getKey());
+                                // v2 files: value is the size, v3 (ns): struct with start delta
+                                if (e.getValue() instanceof ReadStruct s) {
+                                    builder.put("size", s.get("size"));
+                                    long delta =
+                                            TenuringDistributionCombiner.unzigzag(
+                                                    ((Number) s.get("startDelta")).longValue());
+                                    builder.put("startTime", first.plusNanos(delta));
+                                } else {
+                                    builder.put("size", e.getValue());
+                                }
+                                return builder.build();
+                            })
                     .toList();
         }
     }

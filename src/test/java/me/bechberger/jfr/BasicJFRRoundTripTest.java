@@ -569,7 +569,10 @@ public class BasicJFRRoundTripTest {
 
                     for (var entry : map) {
                         var age = (long) entry.get("key");
-                        var size = (long) entry.get("value");
+                        // lossless (ns timestamps): struct {size, startDelta}; else the bare size
+                        var value = entry.get("value");
+                        var size =
+                                value instanceof ReadStruct s ? (long) s.get("size") : (long) value;
                         assertEquals(
                                 expectedAgeToSize.get(age),
                                 size,
