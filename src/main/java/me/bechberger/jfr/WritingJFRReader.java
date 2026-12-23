@@ -297,10 +297,99 @@ public class WritingJFRReader {
         typeMap.put(type, predef);
         Type realType = createType(type, isEvent);
         realTypeMap.put(type, realType);
+        if (type instanceof StructType<?, ?> structType) {
+            // the JFR writer has one type per name: a later struct type with the same name (from
+            // another class loader, JVM or application version) gets the first one's type
+            firstStructTypeOfRealType.putIfAbsent(realType, structType);
+        }
         if (isEvent) {
             inflatedEventTypeIdByName.put(type.getName(), realType.getId());
         }
         return predef;
+    }
+
+    /** The struct type whose fields define each registered JFR type */
+    private final Map<Type, StructType<?, ?>> firstStructTypeOfRealType = new IdentityHashMap<>();
+
+    /**
+     * Per struct type: the fields of its JFR type that its values cannot be written to, because the
+     * JFR type was created for another struct type with the same name and a different field type
+     */
+    private final Map<StructType<?, ?>, Set<String>> incompatibleFieldsCache =
+            new IdentityHashMap<>();
+
+    private Set<String> getIncompatibleFields(StructType<?, ?> structType, TypeImpl jmcType) {
+        var cached = incompatibleFieldsCache.get(structType);
+        if (cached != null) {
+            return cached;
+        }
+        Set<String> incompatible = new HashSet<>();
+        var owner = firstStructTypeOfRealType.get(jmcType);
+        if (owner != null
+                && owner != structType
+                && !STACK_FRAME_TYPE.equals(structType.getName())) {
+            Set<String> dropped = new TreeSet<>();
+            for (var field : structType.getFields()) {
+                dropped.add(field.name());
+            }
+            for (TypedFieldImpl jmcField : getJmcFields(jmcType)) {
+                String name = jmcField.getName();
+                dropped.remove(name);
+                var field =
+                        structType.getFields().stream()
+                                .filter(f -> f.name().equals(name))
+                                .findFirst()
+                                .orElse(null);
+                if (field == null
+                        || (name.equals("id")
+                                && BasicJFRWriter.EVENTS_WITH_TYPE_ID_FIELD.contains(
+                                        structType.getName()))) {
+                    continue;
+                }
+                if (!fitsJfrField(field, jmcField)) {
+                    incompatible.add(name);
+                    dropped.add(name);
+                }
+            }
+            if (!dropped.isEmpty()) {
+                System.err.println(
+                        "Warning: the inputs contain differing definitions of type "
+                                + structType.getName()
+                                + ", dropping the values of field(s) "
+                                + String.join(", ", dropped)
+                                + " that do not fit the first definition");
+            }
+        }
+        incompatibleFieldsCache.put(structType, incompatible);
+        return incompatible;
+    }
+
+    /** Would {@link #createType} create the JFR field for {@code field} like {@code jmcField} */
+    private boolean fitsJfrField(StructType.Field<?, ?, ?> field, TypedFieldImpl jmcField) {
+        BasicJFRWriter.ParsedFieldDescription parsed;
+        try {
+            parsed = BasicJFRWriter.parseFieldDescription(field.description());
+        } catch (RuntimeException e) {
+            return false;
+        }
+        if (parsed.isArray() != jmcField.isArray()) {
+            return false;
+        }
+        String typeName;
+        var builtin = getPredefinedTypeOfBuiltin(parsed.type());
+        var jdk = getPredefinedJDKType(field.name());
+        if (builtin != null) {
+            typeName = builtin.getTypeName();
+        } else if (jdk != null) {
+            typeName = jdk.getTypeName();
+        } else {
+            var innerType =
+                    parsed.isArray()
+                            ? ((ArrayType<?, ?>) field.type()).getValueType()
+                            : field.type();
+            typeName = innerType.getName();
+        }
+        return typeName.equals(jmcField.getType().getTypeName());
     }
 
     private Type getRealType(CondensedType<?, ?> type, boolean isEvent) {
@@ -389,7 +478,30 @@ public class WritingJFRReader {
 
     private TypedFieldValueImpl getNullFieldValue(TypedFieldImpl field) {
         return nullFieldValueCache.computeIfAbsent(
-                field, f -> new TypedFieldValueImpl(f, (TypedValueImpl) f.getType().nullValue()));
+                field, f -> new TypedFieldValueImpl(f, (TypedValueImpl) nullValue(f)));
+    }
+
+    /**
+     * The value written for a missing field value. The JFR writer writes nothing at all for a null
+     * primitive (non-String builtin) value, which shifts every following field and corrupts the
+     * event, so primitives get their zero value, as in Java.
+     */
+    private static TypedValue nullValue(TypedFieldImpl field) {
+        var type = field.getType();
+        if (field.isArray() || !type.isBuiltin()) {
+            return type.nullValue();
+        }
+        return switch (type.getTypeName()) {
+            case "boolean" -> type.asValue(false);
+            case "byte" -> type.asValue((byte) 0);
+            case "char" -> type.asValue((char) 0);
+            case "short" -> type.asValue((short) 0);
+            case "int" -> type.asValue(0);
+            case "long" -> type.asValue(0L);
+            case "float" -> type.asValue(0f);
+            case "double" -> type.asValue(0d);
+            default -> type.nullValue();
+        };
     }
 
     private List<TypedFieldImpl> getJmcFields(Type type) {
@@ -958,10 +1070,11 @@ public class WritingJFRReader {
         // by constructing TypedValueImpl directly from a field value map.
         TypeImpl jmcType = (TypeImpl) getRealType(structType, isEvent);
         List<TypedFieldImpl> jmcFields = getJmcFields(jmcType);
+        Set<String> incompatibleFields = getIncompatibleFields(structType, jmcType);
         Map<String, TypedFieldValueImpl> fieldValues = new HashMap<>(jmcFields.size() * 4 / 3 + 1);
         for (TypedFieldImpl field : jmcFields) {
             String fieldName = field.getName();
-            Object value = struct.get(fieldName);
+            Object value = incompatibleFields.contains(fieldName) ? null : struct.get(fieldName);
             // Workaround for JMC Bug 2 (see JMC_FIX.md): id field was stored as event type name
             // (String) at condense time; remap to the inflated class ID (long) here.
             if (fieldName.equals("id")
