@@ -19,7 +19,15 @@ public class LosslessGcEventsTest {
     static Path jfr;
 
     /** Event types that LOSSLESS must restore field for field, startTime included. */
-    static final List<String> EXACT = List.of("jdk.TenuringDistribution");
+    static final List<String> EXACT =
+            List.of(
+                    "jdk.TenuringDistribution",
+                    "jdk.PromoteObjectInNewPLAB",
+                    "jdk.PromoteObjectOutsidePLAB",
+                    "jdk.GarbageCollection",
+                    "jdk.GCPhasePause",
+                    "jdk.GCPhasePauseLevel1",
+                    "jdk.GCHeapSummary");
 
     static final List<String> OLD_FORMAT_TYPES =
             List.of(
@@ -51,6 +59,13 @@ public class LosslessGcEventsTest {
         Path cjfr = GcRecordingSupport.condense(jfr, dir.resolve("l.cjfr"), Configuration.LOSSLESS);
         Path inflated = GcRecordingSupport.inflate(cjfr, dir.resolve("l.jfr"));
         assertEquals(expected, dumps(inflated, EXACT));
+    }
+
+    @Test
+    public void losslessKeepsPlabPromotionEventsUncombined() {
+        assertFalse(Configuration.LOSSLESS.combinePLABPromotionEvents());
+        assertTrue(Configuration.DEFAULT.combinePLABPromotionEvents());
+        assertTrue(Configuration.REDUCED.combinePLABPromotionEvents());
     }
 
     @Test
