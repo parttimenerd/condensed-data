@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.*;
 import me.bechberger.JFRReader;
 import me.bechberger.condensed.CondensedInputStream;
+import me.bechberger.condensed.CorruptFileException;
 import me.bechberger.condensed.Message.ReadInstance;
 import me.bechberger.condensed.Message.StartMessage;
 import me.bechberger.condensed.RIOException;
@@ -151,7 +152,24 @@ public class BasicJFRReader implements JFRReader {
             } else {
                 throw e;
             }
+        } catch (RuntimeException | StackOverflowError e) {
+            var corrupt = corrupt(e);
+            if (ignoreCloseErrors) {
+                markTruncated(corrupt);
+                closed = true;
+            } else {
+                throw corrupt;
+            }
         }
+    }
+
+    /**
+     * Decoding corrupt data can fail in many ways (invalid ids, bad indices, missing types): report
+     * all of them as the one documented exception. Callers' own exceptions don't pass through here,
+     * only the decoding is inside the try blocks.
+     */
+    private CorruptFileException corrupt(Throwable e) {
+        return new CorruptFileException(in.getSource(), in.getPosition(), e);
     }
 
     private @Nullable RIOException truncationCause;
@@ -252,6 +270,15 @@ public class BasicJFRReader implements JFRReader {
                 return null;
             } else {
                 throw e;
+            }
+        } catch (RuntimeException | StackOverflowError e) {
+            var corrupt = corrupt(e);
+            if (ignoreCloseErrors) {
+                markTruncated(corrupt);
+                closed = true;
+                return null;
+            } else {
+                throw corrupt;
             }
         }
     }
