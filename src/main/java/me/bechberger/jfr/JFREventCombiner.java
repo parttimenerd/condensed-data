@@ -2474,9 +2474,10 @@ public class JFREventCombiner extends EventCombiner {
         @SuppressWarnings({"unchecked", "rawtypes"})
         private static MapValue<RecordedEvent, ?, ?> createValueDefinition(
                 BasicJFRWriter basicJFRWriter) {
-            // Inner struct: all event fields except gcId, startTime, eventThread, and when
-            // (the map key). The set of fields varies per event type, so we enumerate them
-            // dynamically at type-registration time.
+            // Inner struct: all event fields except gcId, eventThread, and when (the map key).
+            // The start time is kept: the After GC event is emitted at the end of the pause, not
+            // at the combined event's (Before GC) start time. The set of fields varies per event
+            // type, so we enumerate them dynamically at type-registration time.
             var payloadEntry =
                     new MapPartValue<RecordedEvent, RecordedEvent>(
                             "payload",
@@ -2491,7 +2492,6 @@ public class JFREventCombiner extends EventCombiner {
                                                                 var skipFields =
                                                                         Set.of(
                                                                                 "gcId",
-                                                                                "startTime",
                                                                                 "eventThread",
                                                                                 "when",
                                                                                 "duration",
