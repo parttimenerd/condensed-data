@@ -19,8 +19,13 @@ import me.bechberger.jfr.cli.EventFilter;
 import me.bechberger.jfr.cli.EventFilter.EventFilterInstance;
 import org.jetbrains.annotations.Nullable;
 
-/** Combines non-overlapping condensed JFR files */
-public class CombiningJFRReader implements JFRReader {
+/**
+ * Combines non-overlapping condensed JFR files.
+ *
+ * <p>Each input file is closed when all its events are read; {@link #close()} closes the files of a
+ * reader that is not read to the end.
+ */
+public class CombiningJFRReader implements JFRReader, AutoCloseable {
 
     private record ReaderAndReadEvents(
             BasicJFRReader reader,
@@ -464,6 +469,8 @@ public class CombiningJFRReader implements JFRReader {
             if (currentEventIndex >= currentReader.alreadyReadEvents.size()) {
                 var event = currentReader.reader().readNextEvent();
                 if (event == null) {
+                    // all events are read (and materialized), free the file handle
+                    closeQuietly(currentReader);
                     currentReader = null;
                     currentReaderIndex++;
                     currentEventIndex = 0;
@@ -482,37 +489,45 @@ public class CombiningJFRReader implements JFRReader {
         }
     }
 
+    private static void closeQuietly(ReaderAndReadEvents reader) {
+        try {
+            reader.reader().getInputStream().close();
+        } catch (RuntimeException ignored) {
+            // nothing left to read from it anyway
+        }
+    }
+
+    /** Closes the input files that are not yet read to the end */
+    @Override
+    public void close() {
+        for (var reader : readers) {
+            closeQuietly(reader);
+        }
+    }
+
     /**
-     * Get the combined start message and check that all readers have the format version and
-     * compression configuration
+     * Get the combined start message. Each file is decoded with its own format version and
+     * compression, so files that differ in them (e.g. segments re-condensed with another
+     * compression, or written by an older version) can be combined: the combined message has the
+     * newest version and, if they differ, the compression of the first file.
      */
     private static StartMessage createCombinedStartMessage(List<ReaderAndReadEvents> readers) {
         Set<Integer> versions = new HashSet<>();
         Set<String> generatorNames = new HashSet<>();
         Set<String> generatorVersions = new HashSet<>();
         Set<String> generatorConfigurations = new HashSet<>();
-        Set<Compression> compressions = new HashSet<>();
         for (var reader : readers) {
             versions.add(reader.startMessage.version());
             generatorNames.add(reader.startMessage.generatorName());
             generatorVersions.add(reader.startMessage.generatorVersion());
             generatorConfigurations.add(reader.startMessage.generatorConfiguration());
-            compressions.add(reader.startMessage.compression());
-        }
-        // check that versions and compressions only contain one entry
-        if (versions.size() != 1 || compressions.size() != 1) {
-            throw new IllegalStateException(
-                    "Versions and compressions must be the same for all readers: "
-                            + versions
-                            + ", "
-                            + compressions);
         }
         return new StartMessage(
-                versions.iterator().next(),
+                Collections.max(versions),
                 String.join(", ", generatorNames),
                 String.join(", ", generatorVersions),
                 String.join(", ", generatorConfigurations),
-                compressions.iterator().next());
+                readers.get(0).startMessage.compression());
     }
 
     @Override
