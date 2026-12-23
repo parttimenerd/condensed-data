@@ -34,6 +34,8 @@ public class BasicJFRReader implements JFRReader {
     private final Map<String, Integer> combinedEventCount = new HashMap<>();
     private boolean closed = false;
     private boolean isTruncated = false;
+    private boolean isCorrupt = false;
+    private long eventsRead = 0;
 
     public static class Options {
         final boolean reconstitute;
@@ -136,7 +138,7 @@ public class BasicJFRReader implements JFRReader {
                 }
             }
         } catch (RIOException.UnexpectedEOFException e) {
-            isTruncated = true;
+            markTruncated(e);
             if (ignoreCloseErrors) {
                 closed = true;
             } else {
@@ -144,7 +146,7 @@ public class BasicJFRReader implements JFRReader {
             }
         } catch (RIOException e) {
             if (ignoreCloseErrors) {
-                isTruncated = true;
+                markTruncated(e);
                 closed = true;
             } else {
                 throw e;
@@ -152,8 +154,33 @@ public class BasicJFRReader implements JFRReader {
         }
     }
 
+    private @Nullable RIOException truncationCause;
+
+    /** The exception that ended the file early, null if not {@link #isTruncated()} */
+    public @Nullable RIOException getTruncationCause() {
+        return truncationCause;
+    }
+
+    private void markTruncated(RIOException e) {
+        isTruncated = true;
+        truncationCause = e;
+        if (e instanceof RIOException.UnexpectedEOFException eof && eof.isCorrupt()) {
+            isCorrupt = true;
+        } else if (!(e instanceof RIOException.UnexpectedEOFException)) {
+            isCorrupt = true;
+        }
+    }
+
     @Override
     public @Nullable ReadStruct readNextEvent() {
+        var event = readNextEventImpl();
+        if (event != null) {
+            eventsRead++;
+        }
+        return event;
+    }
+
+    private @Nullable ReadStruct readNextEventImpl() {
         try {
             ReadInstance<?, ?> msg = alreadReadNextInstance;
             if (alreadReadNextInstance == null) {
@@ -200,18 +227,18 @@ public class BasicJFRReader implements JFRReader {
                     if (outputTypes != null
                             && outputTypes.stream()
                                     .noneMatch(reconstituteOnlyEventTypes::contains)) {
-                        return readNextEvent();
+                        return readNextEventImpl();
                     }
                 }
                 combinedEventCount.put(
                         event.getType().getName(),
                         combinedEventCount.getOrDefault(event.getType().getName(), 0) + 1);
                 eventsToEmit.addAll(reconstitutor.reconstitute(getInputStream(), event));
-                return readNextEvent(); // comes in handy when the combined events
+                return readNextEventImpl(); // comes in handy when the combined events
             }
             return event;
         } catch (RIOException.UnexpectedEOFException e) {
-            isTruncated = true;
+            markTruncated(e);
             if (ignoreCloseErrors) {
                 closed = true;
                 return null;
@@ -220,7 +247,7 @@ public class BasicJFRReader implements JFRReader {
             }
         } catch (RIOException e) {
             if (ignoreCloseErrors) {
-                isTruncated = true;
+                markTruncated(e);
                 closed = true;
                 return null;
             } else {
@@ -229,8 +256,25 @@ public class BasicJFRReader implements JFRReader {
         }
     }
 
+    /**
+     * Did the file end early or contain damaged data? The events before that point were returned
+     * (this requires {@link Options#withIgnoreCloseErrors ignoreCloseErrors}, the default).
+     */
     public boolean isTruncated() {
         return isTruncated;
+    }
+
+    /**
+     * Is the file damaged (checksum mismatch, undecodable data), not just cut off? Only meaningful
+     * if {@link #isTruncated()}
+     */
+    public boolean isCorrupt() {
+        return isCorrupt;
+    }
+
+    /** Number of events returned by {@link #readNextEvent()} so far */
+    public long getEventsRead() {
+        return eventsRead;
     }
 
     public Map<String, Integer> getCombinedEventCount() {

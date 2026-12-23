@@ -182,8 +182,14 @@ public class ViewCommand implements Callable<Integer> {
         return name.contains(".");
     }
 
+    @me.bechberger.femtocli.annotations.Mixin me.bechberger.jfr.cli.StrictMixin strictMixin;
+
     @Override
     public Integer call() {
+        return me.bechberger.jfr.cli.StrictMixin.run(strictMixin, this::callInner);
+    }
+
+    private Integer callInner() {
         try {
             if (args.size() < 2) {
                 System.err.println(

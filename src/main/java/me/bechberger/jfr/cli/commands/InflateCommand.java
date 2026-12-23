@@ -91,7 +91,14 @@ public class InflateCommand implements Callable<Integer> {
         return inputPath.resolveSibling(inputName + ".inflated.jfr");
     }
 
+    @me.bechberger.femtocli.annotations.Mixin me.bechberger.jfr.cli.StrictMixin strictMixin;
+
+    @Override
     public Integer call() {
+        return me.bechberger.jfr.cli.StrictMixin.run(strictMixin, this::callInner);
+    }
+
+    private Integer callInner() {
         return CLIUtils.callImpl(this, "inflate");
     }
 

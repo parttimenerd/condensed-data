@@ -83,7 +83,14 @@ public class SummaryCommand implements Callable<Integer> {
                             + " is corrupted")
     private boolean ignoreIntegrity = false;
 
+    @me.bechberger.femtocli.annotations.Mixin me.bechberger.jfr.cli.StrictMixin strictMixin;
+
+    @Override
     public Integer call() {
+        return me.bechberger.jfr.cli.StrictMixin.run(strictMixin, this::callInner);
+    }
+
+    private Integer callInner() {
         if (shortSummary && full) {
             System.err.println("Error: --short and --full are mutually exclusive");
             return 2;

@@ -45,8 +45,14 @@ public class MetadataCommand implements Callable<Integer> {
             description = "Comma-separated list of category name patterns to include.")
     private String categoriesFilter;
 
+    @me.bechberger.femtocli.annotations.Mixin me.bechberger.jfr.cli.StrictMixin strictMixin;
+
     @Override
     public Integer call() {
+        return me.bechberger.jfr.cli.StrictMixin.run(strictMixin, this::callInner);
+    }
+
+    private Integer callInner() {
         try {
             Path jfrBin = jfrBinary();
 

@@ -134,8 +134,14 @@ public class PrintCommand implements Callable<Integer> {
     private static final DateTimeFormatter TIMESTAMP_EXACT_FMT =
             DateTimeFormatter.ofPattern("HH:mm:ss.SSSSSSSSS (yyyy-MM-dd)", Locale.ROOT);
 
+    @me.bechberger.femtocli.annotations.Mixin me.bechberger.jfr.cli.StrictMixin strictMixin;
+
     @Override
     public Integer call() {
+        return me.bechberger.jfr.cli.StrictMixin.run(strictMixin, this::callInner);
+    }
+
+    private Integer callInner() {
         List<Pattern> filterPatterns = buildFilterPatterns();
         List<Pattern> categoryPatterns = buildCategoryPatterns();
         var reader = CombiningJFRReader.fromPaths(inputFiles);

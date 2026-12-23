@@ -23,12 +23,35 @@ public class RIOException extends RuntimeException {
     }
 
     public static class UnexpectedEOFException extends RIOException {
+        private final boolean corrupt;
+
         public UnexpectedEOFException(Throwable cause) {
-            super("Truncated stream: unexpected end of stream", cause);
+            this(cause, false);
+        }
+
+        /**
+         * @param corrupt the stream ended early because its compressed data is damaged (e.g. a
+         *     checksum mismatch), not because it was cut off
+         */
+        public UnexpectedEOFException(Throwable cause, boolean corrupt) {
+            super(
+                    corrupt
+                            ? "Corrupt stream: compressed data is damaged ("
+                                    + cause.getMessage()
+                                    + ")"
+                            : "Truncated stream: unexpected end of stream",
+                    cause);
+            this.corrupt = corrupt;
         }
 
         public UnexpectedEOFException() {
             super("Truncated stream: unexpected end of stream");
+            this.corrupt = false;
+        }
+
+        /** Is the data damaged, rather than just cut off? */
+        public boolean isCorrupt() {
+            return corrupt;
         }
     }
 

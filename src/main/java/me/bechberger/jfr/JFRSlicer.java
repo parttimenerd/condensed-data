@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.function.Consumer;
 import me.bechberger.JFRReader;
 import me.bechberger.condensed.CondensedInputStream;
 import me.bechberger.condensed.Message.StartMessage;
@@ -119,14 +120,43 @@ public final class JFRSlicer {
      */
     public static void slice(
             List<Path> inputs, Instant from, Instant to, Path output, boolean reconstitute) {
+        slice(inputs, from, to, output, reconstitute, null);
+    }
+
+    /**
+     * As {@link #slice(List, Instant, Instant, Path, boolean)}, {@code onTruncated} is called for
+     * each input file that is truncated or corrupt: the slice then only holds the events read from
+     * it before the damage. Use it to log and skip damaged segments.
+     */
+    public static void slice(
+            List<Path> inputs,
+            Instant from,
+            Instant to,
+            Path output,
+            boolean reconstitute,
+            @Nullable Consumer<CombiningJFRReader.TruncatedInput> onTruncated) {
         Objects.requireNonNull(output, "output");
-        var reader = reader(inputs, from, to, reconstitute);
+        var reader = reader(inputs, from, to, reconstitute, onTruncated);
         WritingJFRReader.toJFRFile(reader, output);
     }
 
     /** A reader that returns the events of the slice, see {@link #slice} */
     public static JFRReader reader(
             List<Path> inputs, Instant from, Instant to, boolean reconstitute) {
+        return reader(inputs, from, to, reconstitute, null);
+    }
+
+    /**
+     * As {@link #reader(List, Instant, Instant, boolean)}, with the truncation callback of {@link
+     * #slice(List, Instant, Instant, Path, boolean, Consumer)}. The inputs are read completely
+     * before this returns, so the callback has been called for all damaged inputs by then.
+     */
+    public static JFRReader reader(
+            List<Path> inputs,
+            Instant from,
+            Instant to,
+            boolean reconstitute,
+            @Nullable Consumer<CombiningJFRReader.TruncatedInput> onTruncated) {
         Objects.requireNonNull(inputs, "inputs");
         Objects.requireNonNull(from, "from");
         Objects.requireNonNull(to, "to");
@@ -140,6 +170,9 @@ public final class JFRSlicer {
         var combined =
                 CombiningJFRReader.fromPaths(
                         inputs, (EventFilterInstance) null, reconstitute, new NoopStatistic());
+        if (onTruncated != null) {
+            combined.setTruncationListener(onTruncated);
+        }
         long[] span = {Long.MAX_VALUE, Long.MIN_VALUE};
         var events = collect(combined, from, to, span);
         Instant start = from;

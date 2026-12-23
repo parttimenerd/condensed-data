@@ -46,6 +46,95 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
     private int currentReaderIndex = 0;
     private ReaderAndReadEvents currentReader;
     private int currentEventIndex = 0;
+    private final List<TruncatedInput> truncatedInputs = new ArrayList<>();
+    private @Nullable java.util.function.Consumer<TruncatedInput> truncationListener =
+            THREAD_DEFAULT_LISTENER.get();
+
+    private static final ThreadLocal<java.util.function.Consumer<TruncatedInput>>
+            THREAD_DEFAULT_LISTENER = new ThreadLocal<>();
+
+    /**
+     * Sets the truncation listener that readers created by the current thread start with, used by
+     * the CLI to warn about damaged inputs in every command.
+     *
+     * @return the previous default
+     */
+    public static @Nullable java.util.function.Consumer<TruncatedInput>
+            setThreadDefaultTruncationListener(
+                    @Nullable java.util.function.Consumer<TruncatedInput> listener) {
+        var previous = THREAD_DEFAULT_LISTENER.get();
+        if (listener == null) {
+            THREAD_DEFAULT_LISTENER.remove();
+        } else {
+            THREAD_DEFAULT_LISTENER.set(listener);
+        }
+        return previous;
+    }
+
+    /**
+     * An input file that ended early or contained damaged data: its events up to that point were
+     * returned, the rest is lost.
+     *
+     * @param file the file name as given (the path, or the path of the {@code .jfr} it was
+     *     condensed from)
+     * @param eventsRead number of events returned from the file
+     * @param corrupt the data is damaged (checksum mismatch, undecodable), not just cut off
+     * @param message what went wrong, including the byte offset in the decompressed stream
+     */
+    public record TruncatedInput(String file, long eventsRead, boolean corrupt, String message) {
+        /** One-line warning text for logs and the CLI */
+        public String describe() {
+            return "file "
+                    + file
+                    + " is "
+                    + (corrupt ? "corrupt" : "truncated")
+                    + ": only "
+                    + eventsRead
+                    + " events could be read ("
+                    + message
+                    + ")";
+        }
+    }
+
+    /**
+     * The input files found to be truncated or corrupt so far. A file is added when its end is
+     * reached, so check after reading all events. Their events up to the damage were returned.
+     */
+    public List<TruncatedInput> getTruncatedInputs() {
+        return List.copyOf(truncatedInputs);
+    }
+
+    /**
+     * Called once per input file, as soon as its truncation or corruption is found while reading.
+     * Use to log and skip damaged segments.
+     */
+    public CombiningJFRReader setTruncationListener(
+            @Nullable java.util.function.Consumer<TruncatedInput> listener) {
+        this.truncationListener = listener;
+        return this;
+    }
+
+    private void checkTruncation(ReaderAndReadEvents r) {
+        var reader = r.reader();
+        if (!reader.isTruncated()) {
+            return;
+        }
+        var in = reader.getInputStream();
+        var info =
+                new TruncatedInput(
+                        in.getSource() == null ? "<stream>" : in.getSource(),
+                        reader.getEventsRead(),
+                        reader.isCorrupt(),
+                        reader.getTruncationCause() == null
+                                ? "unknown"
+                                : reader.getTruncationCause().getMessage()
+                                        + " at byte "
+                                        + in.getPosition());
+        truncatedInputs.add(info);
+        if (truncationListener != null) {
+            truncationListener.accept(info);
+        }
+    }
 
     private CombiningJFRReader(
             List<ReaderAndReadEvents> orderedReaders, EventFilterInstance filter) {
@@ -98,6 +187,7 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
                             reconstitute,
                             false,
                             statistics);
+            reader.setTruncationListener(null); // the real pass reports
             while (reader.readNextEvent() != null)
                 ;
         }
@@ -161,6 +251,7 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
                             false,
                             statistics,
                             onlyEventTypes);
+            reader.setTruncationListener(null); // the real pass reports
             while (reader.readNextEvent() != null)
                 ;
         }
@@ -293,6 +384,7 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
             try {
                 return List.of(
                         readerForInputStream(
+                                path.toString(),
                                 Files.newInputStream(path),
                                 reconstitute,
                                 skipRecursiveCompletion,
@@ -320,6 +412,7 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
     }
 
     private static ReaderAndReadEvents readerForInputStream(
+            String source,
             InputStream is,
             boolean reconstitute,
             boolean skipRecursiveCompletion,
@@ -327,7 +420,8 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
             @Nullable Set<String> onlyEventTypes) {
         var reader =
                 new BasicJFRReader(
-                        new CondensedInputStream(new java.io.BufferedInputStream(is, 65536)),
+                        new CondensedInputStream(new java.io.BufferedInputStream(is, 65536))
+                                .setSource(source),
                         BasicJFRReader.Options.DEFAULT
                                 .withReconstitute(reconstitute)
                                 .withSkipRecursiveCompletion(skipRecursiveCompletion)
@@ -341,7 +435,8 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
             // No events and no valid universe metadata — file is truncated or corrupt
             throw new RIOException(
                     "File appears to be truncated or corrupt: "
-                            + "no events or valid metadata found");
+                            + "no events or valid metadata found in "
+                            + source);
         }
         var startMessage = reader.getStartMessage();
         return new ReaderAndReadEvents(reader, startMessage, alreadyReadEvents);
@@ -410,6 +505,7 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
             byte[] condensedBytes = baos.toByteArray();
             var result =
                     readerForInputStream(
+                            jfrPath.toString(),
                             new java.io.ByteArrayInputStream(condensedBytes),
                             reconstitute,
                             skipRecursiveCompletion,
@@ -470,6 +566,7 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
                 var event = currentReader.reader().readNextEvent();
                 if (event == null) {
                     // all events are read (and materialized), free the file handle
+                    checkTruncation(currentReader);
                     closeQuietly(currentReader);
                     currentReader = null;
                     currentReaderIndex++;

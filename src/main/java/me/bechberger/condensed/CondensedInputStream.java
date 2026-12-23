@@ -47,6 +47,12 @@ public class CondensedInputStream extends InputStream {
 
     private Statistic statistic = new NoopStatistic();
 
+    /** Name of the file the stream reads from, for error messages, or null */
+    private @Nullable String source;
+
+    /** Number of (decompressed) bytes read so far */
+    private long position = 0;
+
     /**
      * Lengths and counts read from the stream up to this size are allocated directly; for larger
      * ones (possibly corrupt) the memory grows with the data actually read
@@ -61,6 +67,21 @@ public class CondensedInputStream extends InputStream {
 
     public CondensedInputStream(byte[] data) {
         this(new ByteArrayInputStream(data));
+    }
+
+    /** Set the name of the file this stream reads from, it is used in error messages */
+    public CondensedInputStream setSource(@Nullable String source) {
+        this.source = source;
+        return this;
+    }
+
+    public @Nullable String getSource() {
+        return source;
+    }
+
+    /** Number of (decompressed) bytes read so far, the offset an error happened at */
+    public long getPosition() {
+        return position;
     }
 
     public void enableFullStatistics() {
@@ -193,7 +214,11 @@ public class CondensedInputStream extends InputStream {
                         generatorConfiguration,
                         compression,
                         compressionLevel);
-        this.inputStream = message.compression().wrap(inputStream);
+        try {
+            this.inputStream = message.compression().wrap(inputStream);
+        } catch (LZ4Exception e) {
+            throw lz4Failure(e);
+        }
         universe.setStartMessage(message);
     }
 
@@ -396,6 +421,7 @@ public class CondensedInputStream extends InputStream {
         try {
             int result = inputStream.read();
             if (result != -1) {
+                position++;
                 statistic.record(1);
             }
             return result;
@@ -404,8 +430,15 @@ public class CondensedInputStream extends InputStream {
         } catch (LZ4Exception e) {
             // the LZ4 frame decoder reports a truncated (or corrupt) frame with an unchecked
             // exception: report it like any other early end, so readers can keep the events read
-            throw new RIOException.UnexpectedEOFException(e);
+            throw lz4Failure(e);
         }
+    }
+
+    /** A checksum mismatch or invalid block means damaged data, not a cut-off file */
+    private static RIOException.UnexpectedEOFException lz4Failure(LZ4Exception e) {
+        String message = e.getMessage();
+        boolean cutOff = message != null && message.contains("EOF");
+        return new RIOException.UnexpectedEOFException(e, !cutOff);
     }
 
     @Override
