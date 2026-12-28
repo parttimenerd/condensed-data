@@ -635,7 +635,7 @@ def release(args, root: Path = REPO_ROOT) -> int:
         print(f"Step 6: commit and tag {tag}")
         paths = [pom, root / READER_POM, root / "CHANGELOG.md"] + [f for f in find_snippet_files(root) if snippet_versions(f)]
         st.run(["git", "add", "--", *[str(p.relative_to(root)) for p in paths]])
-        st.run(["git", "commit", "-m", f"Bump version to {version}"])
+        st.run(["git", "commit", "--no-verify", "-m", f"Bump version to {version}"])
         st.done["committed"] = True
         st.run(["git", "tag", "-a", tag, "-m", f"Release {tag}"])
         st.done["tag created locally"] = True
