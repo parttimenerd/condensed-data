@@ -878,9 +878,46 @@ public class BasicJFRWriter {
         var description =
                 getTypeDescription(
                         type.getLabel(), type.getDescription(), type.getAnnotationElements());
+        // LOSSLESS keeps the setting descriptors (enabled, threshold, ...) of the event type, as
+        // the
+        // fourth element; the lossy tiers do not carry them
+        if (configuration.isLossless()) {
+            var settings = new ArrayList<Object>();
+            for (var setting : type.getSettingDescriptors()) {
+                var entry = new ArrayList<Object>();
+                entry.add(setting.getName());
+                entry.add(setting.getTypeName());
+                entry.add(setting.getDefaultValue());
+                entry.add(annotationsAsJson(setting.getAnnotationElements()));
+                // the label, description and content type of a setting are the ones of its type
+                // (jdk.settings.Enabled, ...) when the descriptor has none of its own
+                entry.add(setting.getLabel());
+                entry.add(setting.getDescription());
+                entry.add(setting.getContentType());
+                settings.add(entry);
+            }
+            if (!settings.isEmpty()) {
+                description =
+                        description.substring(0, description.length() - 1)
+                                + ","
+                                + PrettyPrinter.compactPrint(settings)
+                                + "]";
+            }
+        }
         // marks the type as an event type, so inflation can write the metadata of event types
         // without events (the description is a JSON array that ends here)
         return description.substring(0, description.length() - 1) + ",\"" + EVENT_MARKER + "\"]";
+    }
+
+    private static List<Object> annotationsAsJson(List<AnnotationElement> annotationElements) {
+        List<Object> annotations = new ArrayList<>();
+        for (var a : annotationElements) {
+            List<Object> annotation = new ArrayList<>();
+            annotation.add(a.getTypeName());
+            annotation.add(normalizeAnnotationValues(a.getValues()));
+            annotations.add(annotation);
+        }
+        return annotations;
     }
 
     private static final String EVENT_MARKER = "event";
@@ -965,8 +1002,26 @@ public class BasicJFRWriter {
         return out;
     }
 
+    /** A setting descriptor of an event type, as stored in the type description (LOSSLESS) */
+    public record ParsedSetting(
+            String name,
+            String typeName,
+            @Nullable String defaultValue,
+            List<ParsedAnnotationElement> annotations,
+            @Nullable String label,
+            @Nullable String description,
+            @Nullable String contentType) {}
+
     public record ParsedEventDescription(
-            String label, String description, List<ParsedAnnotationElement> annotations) {}
+            String label,
+            String description,
+            List<ParsedAnnotationElement> annotations,
+            List<ParsedSetting> settings) {
+        public ParsedEventDescription(
+                String label, String description, List<ParsedAnnotationElement> annotations) {
+            this(label, description, annotations, List.of());
+        }
+    }
 
     @SuppressWarnings("unchecked")
     public static ParsedEventDescription parseEventDescription(String description) {
@@ -988,7 +1043,41 @@ public class BasicJFRWriter {
                                     })
                             .toList();
         }
-        return new ParsedEventDescription((String) arr.get(0), (String) arr.get(1), annotations);
+        List<ParsedSetting> settings = List.of();
+        if (arr.size() > 3 && arr.get(3) instanceof List<?> rawSettings) {
+            settings =
+                    rawSettings.stream()
+                            .map(
+                                    o -> {
+                                        var e = (List<Object>) o;
+                                        return new ParsedSetting(
+                                                (String) e.get(0),
+                                                (String) e.get(1),
+                                                (String) e.get(2),
+                                                ((List<Object>) e.get(3))
+                                                        .stream()
+                                                                .map(
+                                                                        x -> {
+                                                                            var a =
+                                                                                    (List<Object>)
+                                                                                            x;
+                                                                            return new ParsedAnnotationElement(
+                                                                                    (String)
+                                                                                            a.get(
+                                                                                                    0),
+                                                                                    (List<Object>)
+                                                                                            a.get(
+                                                                                                    1));
+                                                                        })
+                                                                .toList(),
+                                                e.size() > 4 ? (String) e.get(4) : null,
+                                                e.size() > 5 ? (String) e.get(5) : null,
+                                                e.size() > 6 ? (String) e.get(6) : null);
+                                    })
+                            .toList();
+        }
+        return new ParsedEventDescription(
+                (String) arr.get(0), (String) arr.get(1), annotations, settings);
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})

@@ -18,6 +18,11 @@ Per-bug detail lives in [BUGS.md](BUGS.md); this file summarizes user-visible ch
 ### Removed
 
 ### Fixed
+- LOSSLESS keeps the setting descriptors of an event type (`enabled`, `threshold`, `stackTrace`, custom
+  settings: name, setting type, label, description, content type): they are part of the event type
+  description in the `.cjfr` and written as `setting` elements of the inflated JFR's metadata. The full
+  metadata of an enabled event type without events is kept as well (B94, B97). Lossy tiers do not carry
+  them; a LOSSLESS file grows by about 1 % for a recording with all JDK event types.
 
 ### Security
 

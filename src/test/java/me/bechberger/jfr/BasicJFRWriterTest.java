@@ -57,9 +57,19 @@ public class BasicJFRWriterTest {
             var teType = types.getTypeOrNull("TestEvent");
             assertNotNull(teType, "TestEvent type not found");
             assertEquals("TestEvent", teType.getName());
-            assertEquals(
-                    "[\"Label\",\"Description\",[[\"jdk.jfr.Name\",[\"TestEvent\"]],[\"jdk.jfr.Label\",[\"Label\"]],[\"jdk.jfr.Description\",[\"Description\"]]],\"event\"]",
+            // the annotations, then (LOSSLESS) the setting descriptors, then the event marker
+            assertTrue(
+                    teType.getDescription()
+                            .startsWith(
+                                    "[\"Label\",\"Description\",[[\"jdk.jfr.Name\",[\"TestEvent\"]],[\"jdk.jfr.Label\",[\"Label\"]],[\"jdk.jfr.Description\",[\"Description\"]]],"),
                     teType.getDescription());
+            assertTrue(BasicJFRWriter.isEventDescription(teType.getDescription()));
+            var parsed = BasicJFRWriter.parseEventDescription(teType.getDescription());
+            assertEquals(
+                    java.util.Set.of("enabled", "threshold", "stackTrace"),
+                    parsed.settings().stream()
+                            .map(BasicJFRWriter.ParsedSetting::name)
+                            .collect(java.util.stream.Collectors.toSet()));
             assertInstanceOf(StructType.class, teType, "TestEvent is not a struct type");
             // check that the type for TestEvent has a field named "stackTrace"
             var stackTraceField = ((StructType<?, ?>) teType).getField("stackTrace");

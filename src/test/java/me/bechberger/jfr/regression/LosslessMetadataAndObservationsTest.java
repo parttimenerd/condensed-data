@@ -45,7 +45,6 @@ import me.bechberger.jfr.CombiningJFRReader;
 import me.bechberger.jfr.Configuration;
 import me.bechberger.jfr.WritingJFRReader;
 import me.bechberger.jfr.cli.Constants;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.openjdk.jmc.flightrecorder.JfrLoaderToolkit;
@@ -230,10 +229,6 @@ class LosslessMetadataAndObservationsTest {
     }
 
     @Test
-    @Disabled(
-            "Known limitation: the setting descriptors of an event type (enabled, threshold,"
-                + " stackTrace, custom ones) are not stored in the condensed file and the patched"
-                + " JMC metadata writer cannot write them")
     void losslessPreservesEveryEventSettingDescriptor() throws Exception {
         Path output = metadataRoundTrip();
         EventType before =
@@ -244,9 +239,6 @@ class LosslessMetadataAndObservationsTest {
     }
 
     @Test
-    @Disabled(
-            "Known limitation: the event type without events is kept with its fields, label and"
-                + " categories, but not with its setting descriptors (see the other disabled test)")
     void losslessKeepsMetadataForAnEnabledTypeWithNoEvents() throws Exception {
         Path source = dir.resolve("zero-source.jfr");
         try (Recording recording = new Recording()) {

@@ -964,28 +964,32 @@ public class WritingJFRReader {
         // Re-attach remaining type-level annotations (@Experimental, @Category, @Name, ...). @Label
         // and @Description are already emitted above from the dedicated fields, so skip duplicates.
         for (var ann : parsed.annotations()) {
-            String annName = ann.type();
-            if ("jdk.jfr.Label".equals(annName) || "jdk.jfr.Description".equals(annName)) {
+            if ("jdk.jfr.Label".equals(ann.type()) || "jdk.jfr.Description".equals(ann.type())) {
                 continue;
             }
-            var values = ann.values();
-            if (values.isEmpty()) {
-                builder.addAnnotation(getOrCreateAnnotationType(annName, false));
-            } else if (values.size() == 1 && values.get(0) instanceof List<?> arrayValue) {
-                // Array-valued annotation (e.g. @Category({"Flight Recorder"}) stored as
-                // [["Flight Recorder"]] — a list-of-strings). Write via the Consumer overload.
-                Type annType = getOrCreateArrayAnnotationType(annName);
-                String[] strArray =
-                        arrayValue.stream().map(Object::toString).toArray(String[]::new);
-                builder.addAnnotation(annType, b -> b.putField("value", strArray));
-            } else if (values.size() == 1 && !(values.get(0) instanceof List)) {
-                // Single scalar value (the writer's addAnnotation(Type,String) only supports one).
-                builder.addAnnotation(
-                        getOrCreateAnnotationType(annName, true), values.get(0).toString());
-            }
-            // Annotations with multiple distinct scalar values remain unsupported (none appear
-            // in practice in standard JFR recordings).
+            addAnnotation(builder, ann);
         }
+    }
+
+    private void addAnnotation(
+            TypeStructureBuilder builder, BasicJFRWriter.ParsedAnnotationElement ann) {
+        String annName = ann.type();
+        var values = ann.values();
+        if (values.isEmpty()) {
+            builder.addAnnotation(getOrCreateAnnotationType(annName, false));
+        } else if (values.size() == 1 && values.get(0) instanceof List<?> arrayValue) {
+            // Array-valued annotation (e.g. @Category({"Flight Recorder"}) stored as
+            // [["Flight Recorder"]] — a list-of-strings). Write via the Consumer overload.
+            Type annType = getOrCreateArrayAnnotationType(annName);
+            String[] strArray = arrayValue.stream().map(Object::toString).toArray(String[]::new);
+            builder.addAnnotation(annType, b -> b.putField("value", strArray));
+        } else if (values.size() == 1 && !(values.get(0) instanceof List)) {
+            // Single scalar value (the writer's addAnnotation(Type,String) only supports one).
+            builder.addAnnotation(
+                    getOrCreateAnnotationType(annName, true), values.get(0).toString());
+        }
+        // Annotations with multiple distinct scalar values remain unsupported (none appear
+        // in practice in standard JFR recordings).
     }
 
     private Type createType(CondensedType<?, ?> type, boolean isEvent) {
@@ -1097,7 +1101,82 @@ public class WritingJFRReader {
                                         jfrTypeName(type),
                                         putJFRTypeIntoConstantPool(type),
                                         builderConsumer);
+        if (isEvent && type instanceof StructType<?, ?> structType) {
+            addEventSettings(jfrTypeName(type), getSchemaRegistry().layout(structType.getName()));
+        }
         return result;
+    }
+
+    /** Re-attach the setting descriptors of an event type (stored by LOSSLESS condensing) */
+    private void addEventSettings(
+            String eventTypeName, SchemaRegistry.@Nullable Layout typeLayout0) {
+        if (typeLayout0 == null) {
+            return;
+        }
+        String description = typeLayout0.description();
+        if (description == null || description.isEmpty()) {
+            return;
+        }
+        BasicJFRWriter.ParsedEventDescription parsed;
+        try {
+            parsed = BasicJFRWriter.parseEventDescription(description);
+        } catch (RuntimeException e) {
+            return;
+        }
+        for (var setting : parsed.settings()) {
+            Type settingType =
+                    recording.registerType(
+                            setting.typeName(),
+                            "jdk.jfr.SettingControl",
+                            b -> {
+                                if (setting.label() != null) {
+                                    b.addAnnotation(
+                                            getOrCreateAnnotationType("jdk.jfr.Label", true),
+                                            setting.label());
+                                }
+                                if (setting.description() != null) {
+                                    b.addAnnotation(
+                                            getOrCreateAnnotationType("jdk.jfr.Description", true),
+                                            setting.description());
+                                }
+                                if (setting.contentType() != null) {
+                                    addContentTypeAnnotation(b, setting.contentType());
+                                }
+                            });
+            recording.addEventSetting(
+                    eventTypeName,
+                    setting.name(),
+                    settingType,
+                    setting.defaultValue(),
+                    b -> {
+                        for (var ann : setting.annotations()) {
+                            addAnnotation(b, ann);
+                        }
+                    });
+        }
+    }
+
+    /**
+     * Add a content type annotation (@Timespan, @BooleanFlag, ...) without a value of its own: the
+     * annotation type may have been registered with a {@code value} field by a field that uses it,
+     * and the JDK's metadata reader needs every field of an annotation, so use the default.
+     */
+    private void addContentTypeAnnotation(TypeStructureBuilder builder, String name) {
+        Type type = getOrCreateAnnotationType(name, false);
+        if (type.getFields().isEmpty()) {
+            builder.addAnnotation(type);
+            return;
+        }
+        String value = "";
+        try {
+            Object defaultValue = Class.forName(name).getMethod("value").getDefaultValue();
+            if (defaultValue != null) {
+                value = defaultValue.toString();
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            // keep the empty value
+        }
+        builder.addAnnotation(type, value);
     }
 
     // stackTrace, eventThread, startTime
