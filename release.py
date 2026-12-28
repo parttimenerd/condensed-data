@@ -7,7 +7,8 @@ Steps (the version is NOT an argument; it is computed from pom.xml):
      in CHANGELOG.md, tools (mvn, gh, gpg unless --no-deploy), `gh auth status`,
      Maven Central credentials, a non-interactive GPG signature.
   2. Compute the version (pom version without -SNAPSHOT, bumped unless --no-bump) and
-     rewrite pom.xml, the dependency snippets in README.md / docs/**/*.md and CHANGELOG.md
+     rewrite pom.xml and the default <reader.version> of publish-reader/pom.xml (the reader is
+     always released with the same version as condensed-data), the dependency snippets in README.md / docs/**/*.md and CHANGELOG.md
      (backups are kept and restored on failure).
   3. mvn clean test                                       (--skip-tests skips it)
   4. Build everything that is published: mvn package (universal, -reader, -jmc jars),
@@ -138,6 +139,20 @@ def update_pom(pom: Path, new: str) -> bool:
     return m.group(2) != new
 
 
+_READER_VERSION_RE = re.compile(r"(<reader\.version>)([^<]*)(</reader\.version>)")
+
+
+def update_reader_pom(pom: Path, new: str) -> bool:
+    """Set the default version of the standalone condensed-data-reader project: it is always
+    released with the same version as condensed-data. Returns whether the file changed."""
+    text = pom.read_text()
+    new_text, n = _READER_VERSION_RE.subn(lambda m: m.group(1) + new + m.group(3), text)
+    if n != 1:
+        raise ValueError(f"<reader.version> not found exactly once in {pom}")
+    pom.write_text(new_text)
+    return new_text != text
+
+
 _SNIPPET_RE = re.compile(
     r"(<artifactId>(?:" + "|".join(re.escape(a) for a in SNIPPET_ARTIFACTS) + r")</artifactId>\s*<version>)"
     r"(\d+\.\d+(?:\.\d+)?(?:-SNAPSHOT)?)(</version>)")
@@ -251,6 +266,11 @@ def apply_file_updates(root: Path, old: str, new: str, backups: Backups, today: 
     backups.add(pom)
     if update_pom(pom, new):
         changed.append(pom)
+    reader_pom = root / READER_POM
+    if reader_pom.exists():
+        backups.add(reader_pom)
+        if update_reader_pom(reader_pom, new):
+            changed.append(reader_pom)
     for f in find_snippet_files(root):
         backups.add(f)
         if update_snippets(f, new):
@@ -447,7 +467,7 @@ def build_jars(st: State, version: str, with_minimal: bool) -> dict[str, Path]:
     return jars
 
 
-def deploy(st: State) -> None:
+def deploy(st: State, version: str | None = None) -> None:
     print("Step 5: deploy to Maven Central")
     pom = st.root / "pom.xml"
     problems = check_pom_publication(pom.read_text(), get_pom_version(pom))
@@ -461,7 +481,8 @@ def deploy(st: State) -> None:
     reader_pom = st.root / READER_POM
     if not reader_pom.exists() or "central-publishing-maven-plugin" not in reader_pom.read_text():
         raise ReleaseError(f"{READER_POM} is missing or does not use central-publishing-maven-plugin")
-    version = get_pom_version(pom)
+    # the reader is released with the same version as the main artifact, never on its own
+    version = version or get_pom_version(pom)
     # condensed-data with its `reader` and `jmc` classifiers, sources, javadoc and signatures
     st.run(["mvn", "-B", "-ntp", "clean", "deploy", "-Dmaven.test.skip=true",
             "-P" + ",".join(PUBLISH_PROFILES + DISABLED_PROFILES)])
@@ -591,10 +612,10 @@ def release(args, root: Path = REPO_ROOT) -> int:
         if args.no_deploy:
             print("Step 5: Maven Central skipped (--no-deploy)")
         else:
-            deploy(st)
+            deploy(st, version)
 
         print(f"Step 6: commit and tag {tag}")
-        paths = [pom, root / "CHANGELOG.md"] + [f for f in find_snippet_files(root) if snippet_versions(f)]
+        paths = [pom, root / READER_POM, root / "CHANGELOG.md"] + [f for f in find_snippet_files(root) if snippet_versions(f)]
         st.run(["git", "add", "--", *[str(p.relative_to(root)) for p in paths]])
         st.run(["git", "commit", "-m", f"Bump version to {version}"])
         st.done["committed"] = True

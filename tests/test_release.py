@@ -146,6 +146,21 @@ class SizeTest(Scratch):
         self.assertEqual(len(release.check_sizes({"jmc": self.dir / "missing.jar"})), 1)
 
 
+class ReaderVersionTest(Scratch):
+    def test_reader_is_released_with_the_same_version(self):
+        (self.dir / "publish-reader").mkdir()
+        (self.dir / "publish-reader" / "pom.xml").write_text(
+            "<project><properties><reader.version>0.1.4</reader.version></properties></project>")
+        backups = release.Backups()
+        try:
+            changed = release.apply_file_updates(self.dir, "0.1.4", "0.2.0", backups, "2030-01-01")
+        finally:
+            backups.discard()
+        self.assertIn(self.dir / "publish-reader" / "pom.xml", changed)
+        self.assertIn("<reader.version>0.2.0</reader.version>", (self.dir / "publish-reader" / "pom.xml").read_text())
+        self.assertEqual(release.get_pom_version(self.dir / "pom.xml"), "0.2.0")
+
+
 class RealRepoTest(unittest.TestCase):
     """The checked-in docs must show the version in the pom (without -SNAPSHOT)."""
 
@@ -164,10 +179,27 @@ class RealRepoTest(unittest.TestCase):
     def test_reader_pom_publishes_with_the_central_plugin(self):
         text = (ROOT / release.READER_POM).read_text()
         for needed in ("central-publishing-maven-plugin", "maven-gpg-plugin", "maven-source-plugin",
-                       "maven-javadoc-plugin", "<publishingServerId>ossrh", "<licenses>", "<developers>", "<scm>"):
+                       "maven-javadoc-plugin", "flatten-maven-plugin", "<publishingServerId>ossrh", "<licenses>", "<developers>", "<scm>"):
             self.assertIn(needed, text)
         self.assertNotIn("deploy-file", (ROOT / "pom.xml").read_text())
         self.assertNotIn("central.sonatype.com/api/v1/publisher/upload", (ROOT / "pom.xml").read_text())
+
+    def test_reader_pom_default_version_matches_main_pom(self):
+        self.assertEqual(release.get_pom_version(ROOT / "pom.xml"),
+                         re.search(r"<reader\.version>([^<]*)<", (ROOT / release.READER_POM).read_text()).group(1))
+
+    def test_deploy_passes_the_new_version_to_the_reader_build(self):
+        # dry run: nothing is executed, the commands are only recorded
+        st = release.State(dry_run=True, root=ROOT)
+        commands = []
+        st.run = lambda cmd, **kw: commands.append([str(c) for c in cmd])
+        release.deploy(st, "0.2.0")
+        reader = [c for c in commands if release.READER_POM in c]
+        self.assertEqual(len(reader), 1)
+        self.assertIn("-Dreader.version=0.2.0", reader[0])
+        main = [c for c in commands if release.READER_POM not in c]
+        self.assertEqual(len(main), 1)
+        self.assertFalse(any("reader.version" in a for a in main[0]))
 
     def test_publication_profiles(self):
         problems = release.check_pom_publication((ROOT / "pom.xml").read_text(), "1.0.0")

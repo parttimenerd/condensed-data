@@ -60,3 +60,4 @@ docs/.jekyll-cache/
 .release-assets/
 .release-notes.md
 __pycache__/
+.flattened-pom.xml
