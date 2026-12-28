@@ -21,7 +21,7 @@ without taking the full CLI, agent, or JMC classes as dependencies.
 <dependency>
     <groupId>me.bechberger</groupId>
     <artifactId>condensed-data-reader</artifactId>
-    <version>0.2.0</version>
+    <version>0.2.1</version>
 </dependency>
 ```
 

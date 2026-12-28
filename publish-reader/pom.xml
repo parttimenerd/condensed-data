@@ -32,7 +32,7 @@
 
     <properties>
         <!-- the released version, set by release.py; the version of ../pom.xml by default -->
-        <reader.version>0.2.0</reader.version>
+        <reader.version>0.2.1</reader.version>
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.build.outputTimestamp>2026-01-01T00:00:00Z</project.build.outputTimestamp>

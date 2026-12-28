@@ -18,6 +18,20 @@ Per-bug detail lives in [BUGS.md](BUGS.md); this file summarizes user-visible ch
 ### Removed
 
 ### Fixed
+
+### Security
+
+## [0.2.1] - 2026-12-28
+
+### Added
+
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
 - LOSSLESS keeps the setting descriptors of an event type (`enabled`, `threshold`, `stackTrace`, custom
   settings: name, setting type, label, description, content type): they are part of the event type
   description in the `.cjfr` and written as `setting` elements of the inflated JFR's metadata. The full
