@@ -21,7 +21,7 @@ without taking the full CLI, agent, or JMC classes as dependencies.
 <dependency>
     <groupId>me.bechberger</groupId>
     <artifactId>condensed-data-reader</artifactId>
-    <version>0.1.1</version>
+    <version>0.1.4</version>
 </dependency>
 ```
 
@@ -247,10 +247,16 @@ try (CJFRFile f = CJFRFile.open(path)) {
 
 ## Format versions and compatibility
 
-The reader handles all `.cjfr` format versions automatically.
-Use `CJFRFile.getFormatVersion()` to inspect the footer version (1 or 2;
-`-1` for files without a footer). Older files without footers still stream correctly —
+The stream format version is 4. Files written by older versions (1 to 3) are not read: the
+reader fails with `Unsupported old condensed-data format version N ... re-condense the original
+recording`. Use `CJFRFile.getFormatVersion()` to inspect the footer version (1 or 2;
+`-1` for files without a footer). Files without footers still stream correctly —
 metadata like start time is read from the stream header.
+
+Several files are combined one at a time: `CombiningJFRReader` (and `CJFRFiles`) open an input
+when its turn comes and close it when it is exhausted, so combining hundreds of segments needs
+the memory of one. Same-named event types with different fields are merged into one union
+layout when the files are inflated, see [Schema Evolution](schema-evolution.md).
 
 ---
 

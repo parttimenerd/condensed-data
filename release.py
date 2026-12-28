@@ -1,264 +1,650 @@
 #!/usr/bin/env python3
 """
-Release orchestration script for condensed-data / cjfr.
+Release condensed-data (cjfr) to Maven Central and as a GitHub release.
 
-Steps:
-  1. Validates the version argument and working tree state.
-  2. Bumps pom.xml to the release version via mvn versions:set.
-  3. Commits and tags the release.
-  4. Builds the universal JAR with Maven (mvn package -DskipTests).
-  5. Builds the platform JAR matrix via reduce-jar.py.
-  6. Pushes the tag to origin (triggers CI).
-  7. Creates a GitHub Release via `gh` and uploads all JARs.
-  8. Triggers the GitHub Pages deploy workflow.
-  9. Bumps pom.xml to the next SNAPSHOT version and commits.
+Steps (the version is NOT an argument; it is computed from pom.xml):
+  1. Validate: clean working tree on branch main, real content under `## [Unreleased]`
+     in CHANGELOG.md, tools (mvn, gh, gpg unless --no-deploy), `gh auth status`,
+     Maven Central credentials, a non-interactive GPG signature.
+  2. Compute the version (pom version without -SNAPSHOT, bumped unless --no-bump) and
+     rewrite pom.xml, the dependency snippets in README.md / docs/**/*.md and CHANGELOG.md
+     (backups are kept and restored on failure).
+  3. mvn clean test                                       (--skip-tests skips it)
+  4. Build everything that is published: mvn package (universal, -reader, -jmc jars),
+     reduce-jar.py femtojar (compressed jars and the ProGuard "minimal" jar; --no-minimal
+     skips ProGuard), then check the jar sizes against SIZE_LIMITS in this script.
+  5. mvn clean deploy -P publication,reader-publication,jmc-publication (Maven Central;
+     --no-deploy skips it). The pom has no profile called `release`.
+  6. git commit "Bump version to x.y.z" and tag vX.Y.Z
+  7. git push origin main, git push origin vX.Y.Z   (only these two, never --tags; --no-push skips)
+  8. gh release create vX.Y.Z (notes = CHANGELOG entry, assets = all jars)
+  9. trigger the GitHub Pages deploy (gh workflow run pages.yml)
+There is no next-SNAPSHOT step: pom.xml keeps the released version until the next release.
 
 Usage:
-    python3 release.py <version>               # e.g. 0.2.0
-    python3 release.py <version> --dry-run     # print what would happen, no changes
-    python3 release.py <version> --skip-tests  # skip mvn test during build
-    python3 release.py <version> --no-minimal  # skip femtojar/ProGuard minimal variants
+  python3 release.py                  # bump minor (default), e.g. 0.1.4 -> 0.2.0
+  python3 release.py --patch          # 0.1.4 -> 0.1.5
+  python3 release.py --major          # 0.1.4 -> 1.0.0
+  python3 release.py --no-bump        # release the version already in pom.xml
+  python3 release.py --dry-run        # print every step and command, change nothing
+  python3 release.py --no-push        # stop after commit + tag (no push, no GitHub release)
+  python3 release.py --no-deploy      # skip Maven Central
+  python3 release.py --skip-tests     # skip mvn clean test
+  python3 release.py --no-minimal     # skip the ProGuard minimal jar
+  python3 release.py --github-release-only
+                                      # only the GitHub release (+ Pages) for the pom version,
+                                      # for a version that is already tagged and deployed
+
+Prerequisites:
+  * a clean working tree on branch main, CHANGELOG.md with entries under `## [Unreleased]`
+  * Maven Central credentials for the server id the pom uses (`ossrh`, see
+    <publishingServerId> in pom.xml) in ~/.m2/settings.xml (a Central Portal user token)
+  * a GPG key whose passphrase works non-interactively: the pom signs with
+    `--pinentry-mode loopback`, so either gpg-agent has the passphrase cached (sign something
+    once before) or export MAVEN_GPG_PASSPHRASE; the script test-signs before it starts
+  * `gh auth login` (repo + workflow scope), JDK 17+, Python 3.9+, network access
+
+Published to Maven Central (group me.bechberger, one version):
+  condensed-data:<v>         the universal jar (target/condensed-data.jar), pom, -sources, -javadoc
+  condensed-data:<v>:reader  reader classifier jar attached to it, and the artifact
+                             condensed-data-reader:<v> (own pom, -sources, -javadoc)
+  condensed-data:<v>:jmc     jmc classifier jar attached to it, and the artifact
+                             condensed-data-jmc:<v> (own pom, -sources, -javadoc)
+  every file is signed (.asc).
+GitHub release assets: condensed-data.jar (universal), condensed-data-<v>-reader.jar,
+  condensed-data-<v>-jmc.jar, condensed-data-minimal.jar.
 """
+
+from __future__ import annotations
 
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).parent.resolve()
-UNIVERSAL_JAR = REPO_ROOT / "target" / "condensed-data.jar"
-PLATFORM_JARS_DIR = REPO_ROOT / "target" / "platform-jars"
-MINIMAL_JARS_DIR = REPO_ROOT / "target" / "platform-jars-minimal"
-POM_XML = REPO_ROOT / "pom.xml"
-REDUCE_JAR = REPO_ROOT / "reduce-jar.py"
+REPO_ROOT = Path(__file__).resolve().parent
+REPO_SLUG = "parttimenerd/condensed-data"
+
+# Maximum jar sizes in bytes. Measured on 0.1.4 (JDK 25, offline build): universal 1 692 300,
+# reader 539 032, jmc 1 142 946, femtojar zopfli 1 038 310. The ProGuard minimal jar could not be
+# measured offline (it needs the femtocli minimal jar); its limit is below the plain zopfli jar.
+SIZE_LIMITS = {
+    "universal": 2_400_000,
+    "reader": 750_000,
+    "jmc": 1_600_000,
+    "compressed": 1_450_000,
+    "minimal": 1_000_000,
+}
+
+# Maven profiles of the publication (there is no profile called `release`).
+PUBLISH_PROFILES = ["publication", "reader-publication", "jmc-publication"]
+DISABLED_PROFILES = ["!jmc-test"]  # as in .github/workflows/release.yml
+CHANGELOG_SECTIONS = ["Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"]
+SNIPPET_ARTIFACTS = ["condensed-data", "condensed-data-reader", "condensed-data-jmc"]
+
+_PROJECT_VERSION_RE = re.compile(
+    r"(</modelVersion>\s*<groupId>[^<]*</groupId>\s*<artifactId>[^<]*</artifactId>\s*<version>)([^<]+)(</version>)")
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
+# ── Versions ───────────────────────────────────────────────────────────────────
 
-def run(cmd: list[str], *, dry_run: bool = False, check: bool = True, **kwargs) -> subprocess.CompletedProcess:
-    print(f"  $ {' '.join(str(c) for c in cmd)}")
-    if dry_run:
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-    return subprocess.run(cmd, check=check, **kwargs)
+def get_pom_version(pom: Path) -> str:
+    m = _PROJECT_VERSION_RE.search(pom.read_text())
+    if not m:
+        raise ValueError(f"project version not found in {pom}")
+    return m.group(2)
 
 
-def get_current_version() -> str:
-    result = subprocess.run(
-        ["mvn", "help:evaluate", "-Dexpression=project.version", "-q", "-DforceStdout"],
-        capture_output=True, text=True, check=True, cwd=REPO_ROOT,
-    )
-    return result.stdout.strip()
+def strip_snapshot(v: str) -> str:
+    return v[: -len("-SNAPSHOT")] if v.endswith("-SNAPSHOT") else v
 
 
-def next_snapshot(version: str) -> str:
-    """Increment the patch segment and append -SNAPSHOT. e.g. 0.2.0 -> 0.2.1-SNAPSHOT."""
-    parts = version.split(".")
-    parts[-1] = str(int(parts[-1]) + 1)
-    return ".".join(parts) + "-SNAPSHOT"
+def bump(version: str, kind: str) -> str:
+    parts = strip_snapshot(version).split(".")
+    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+        raise ValueError(f"version must be X.Y.Z, got {version!r}")
+    major, minor, patch = map(int, parts)
+    if kind == "major":
+        return f"{major + 1}.0.0"
+    if kind == "minor":
+        return f"{major}.{minor + 1}.0"
+    if kind == "patch":
+        return f"{major}.{minor}.{patch + 1}"
+    raise ValueError(kind)
 
 
-def check_git_clean(dry_run: bool) -> None:
-    result = subprocess.run(
-        ["git", "status", "--porcelain"], capture_output=True, text=True, check=True, cwd=REPO_ROOT,
-    )
-    if result.stdout.strip() and not dry_run:
-        print("ERROR: Working tree has uncommitted changes. Commit or stash them first.", file=sys.stderr)
-        print(result.stdout, file=sys.stderr)
-        sys.exit(1)
+def release_version(current: str, kind: str | None) -> str:
+    """kind None means --no-bump."""
+    base = strip_snapshot(current)
+    return base if kind is None else bump(base, kind)
 
 
-def check_gh_auth() -> None:
-    result = subprocess.run(["gh", "auth", "status"], capture_output=True, cwd=REPO_ROOT)
-    if result.returncode != 0:
-        print("ERROR: `gh` CLI is not authenticated. Run `gh auth login` first.", file=sys.stderr)
-        sys.exit(1)
+# ── File rewriting (all take paths) ────────────────────────────────────────────
+
+def update_pom(pom: Path, new: str) -> bool:
+    """Set the project version; returns whether the file changed."""
+    text = pom.read_text()
+    m = _PROJECT_VERSION_RE.search(text)
+    if not m:
+        raise ValueError(f"project version not found in {pom}")
+    pom.write_text(text[: m.start(2)] + new + text[m.end(2):])
+    return m.group(2) != new
 
 
-def set_pom_version(version: str, dry_run: bool) -> None:
-    run(
-        ["mvn", "-B", "versions:set", f"-DnewVersion={version}", "versions:commit"],
-        dry_run=dry_run, cwd=REPO_ROOT,
-    )
+_SNIPPET_RE = re.compile(
+    r"(<artifactId>(?:" + "|".join(re.escape(a) for a in SNIPPET_ARTIFACTS) + r")</artifactId>\s*<version>)"
+    r"(\d+\.\d+(?:\.\d+)?(?:-SNAPSHOT)?)(</version>)")
 
 
-def git_commit_and_tag(version: str, dry_run: bool) -> None:
-    run(["git", "add", "pom.xml"], dry_run=dry_run, cwd=REPO_ROOT)
-    run(
-        ["git", "commit", "-m", f"Release version {version}"],
-        dry_run=dry_run, cwd=REPO_ROOT,
-    )
-    run(
-        ["git", "tag", "-a", f"v{version}", "-m", f"Release v{version}"],
-        dry_run=dry_run, cwd=REPO_ROOT,
-    )
+def update_snippets(path: Path, new: str) -> bool:
+    """Rewrite every dependency snippet of our artifacts, whatever numeric version it shows;
+    placeholders such as 0.X.Y do not match and stay. Returns whether the file changed."""
+    text = path.read_text()
+    new_text = _SNIPPET_RE.sub(lambda m: m.group(1) + new + m.group(3), text)
+    if new_text != text:
+        path.write_text(new_text)
+        return True
+    return False
 
 
-def build_universal_jar(skip_tests: bool, dry_run: bool) -> None:
-    cmd = ["mvn", "-ntp", "-B", "package"]
-    if skip_tests:
-        cmd.append("-DskipTests")
-    run(cmd, dry_run=dry_run, cwd=REPO_ROOT)
+def find_snippet_files(root: Path) -> list[Path]:
+    files = [root / "README.md"] if (root / "README.md").exists() else []
+    if (root / "docs").is_dir():
+        files += sorted((root / "docs").rglob("*.md"))
+    return files
 
 
-def build_platform_jars(with_minimal: bool, dry_run: bool) -> None:
-    PLATFORM_JARS_DIR.mkdir(parents=True, exist_ok=True)
-    cmd = [
-        sys.executable, str(REDUCE_JAR), "matrix",
-        str(UNIVERSAL_JAR), str(PLATFORM_JARS_DIR),
-    ]
+def snippet_versions(path: Path) -> list[str]:
+    return [m.group(2) for m in _SNIPPET_RE.finditer(path.read_text())]
+
+
+_SECTION_END = r"(?=^## \[|^\[[^\]]+\]: |\Z)"
+_UNRELEASED_RE = re.compile(r"^## \[Unreleased\][^\n]*\n(.*?)" + _SECTION_END, re.S | re.M)
+
+
+def unreleased_body(text: str) -> str | None:
+    m = _UNRELEASED_RE.search(text)
+    return m.group(1) if m else None
+
+
+def unreleased_has_content(text: str) -> bool:
+    """True if there is anything under [Unreleased] besides blank lines and ### headings."""
+    body = unreleased_body(text)
+    if body is None:
+        return False
+    return any(l.strip() and not l.lstrip().startswith("#") for l in body.splitlines())
+
+
+def update_changelog(path: Path, old: str, new: str, today: str | None = None) -> None:
+    """Rename [Unreleased] to [new] - date, with a fresh empty Unreleased block above it;
+    moves the compare links too if the file has them."""
+    text = path.read_text()
+    if unreleased_body(text) is None:
+        raise ValueError("CHANGELOG.md has no '## [Unreleased]' section")
+    today = today or date.today().isoformat()
+    fresh = "## [Unreleased]\n\n" + "\n\n".join(f"### {s}" for s in CHANGELOG_SECTIONS) + "\n\n"
+    text = text.replace("## [Unreleased]", fresh + f"## [{new}] - {today}", 1)
+    m = re.search(r"^\[Unreleased\]: (\S+?)/compare/\S+$", text, re.M)
+    if m:
+        base = m.group(1)
+        links = f"[Unreleased]: {base}/compare/v{new}...HEAD\n[{new}]: {base}/compare/v{old}...v{new}"
+        text = text[: m.start()] + links + text[m.end():]
+    path.write_text(text)
+
+
+def changelog_entry(path: Path, version: str) -> str:
+    """The released section for `version` without empty ### headings."""
+    if not path.exists():
+        return ""
+    m = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)" + _SECTION_END, path.read_text(), re.S | re.M)
+    if not m:
+        return ""
+    lines: list[str] = []
+    header = None
+    for line in m.group(1).strip().splitlines():
+        if line.startswith("###"):
+            header = line
+        elif line.strip():
+            if header:
+                lines.append(header)
+                header = None
+            lines.append(line)
+        elif lines:
+            lines.append(line)
+    return "\n".join(lines).strip()
+
+
+# ── Backups ────────────────────────────────────────────────────────────────────
+
+class Backups:
+    """A copy of every file before it is touched; restore() puts them all back."""
+
+    def __init__(self) -> None:
+        self.dir = Path(tempfile.mkdtemp(prefix="release-backup-"))
+        self.files: dict[Path, Path] = {}
+
+    def add(self, path: Path) -> None:
+        if path not in self.files and path.exists():
+            dst = self.dir / f"{len(self.files)}-{path.name}"
+            shutil.copy2(path, dst)
+            self.files[path] = dst
+
+    def restore(self) -> None:
+        for path, copy in self.files.items():
+            shutil.copy2(copy, path)
+
+    def discard(self) -> None:
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+def apply_file_updates(root: Path, old: str, new: str, backups: Backups, today: str | None = None) -> list[Path]:
+    """Back up and rewrite pom.xml, the snippets and CHANGELOG.md under root; returns the changed files."""
+    changed: list[Path] = []
+    pom = root / "pom.xml"
+    backups.add(pom)
+    if update_pom(pom, new):
+        changed.append(pom)
+    for f in find_snippet_files(root):
+        backups.add(f)
+        if update_snippets(f, new):
+            changed.append(f)
+    cl = root / "CHANGELOG.md"
+    backups.add(cl)
+    update_changelog(cl, old, new, today)
+    changed.append(cl)
+    return changed
+
+
+# ── Size limits ────────────────────────────────────────────────────────────────
+
+def check_sizes(jars: dict[str, Path], limits: dict[str, int] = SIZE_LIMITS) -> list[str]:
+    """jars: kind -> path. One message per jar that is missing or too big."""
+    problems = []
+    for kind, path in jars.items():
+        if not path.exists():
+            problems.append(f"{kind}: {path} was not built")
+            continue
+        size, limit = path.stat().st_size, limits[kind]
+        if size > limit:
+            problems.append(f"{kind} jar {path.name} is {size} bytes, limit {limit} "
+                            f"(raise SIZE_LIMITS in release.py if the growth is intended)")
+    return problems
+
+
+# ── pom checks ─────────────────────────────────────────────────────────────────
+
+def check_pom_publication(pom_text: str, version: str) -> list[str]:
+    """Static checks of the publication profiles; returns the problems."""
+    problems = []
+    if version.endswith("-SNAPSHOT"):
+        problems.append(f"version {version} is a SNAPSHOT")
+    for pid in PUBLISH_PROFILES:
+        m = re.search(rf"<profile>\s*(?:<!--.*?-->\s*)?<id>{re.escape(pid)}</id>(.*?)</profile>", pom_text, re.S)
+        if not m:
+            problems.append(f"pom.xml has no profile '{pid}'")
+            continue
+        body = m.group(1)
+        for what in ("maven-gpg-plugin", "pinentry-mode"):
+            if what not in body:
+                problems.append(f"profile {pid} has no {what}")
+        if pid == "publication":
+            for what in ("maven-source-plugin", "maven-javadoc-plugin", "central-publishing-maven-plugin"):
+                if what not in body:
+                    problems.append(f"profile {pid} has no {what}")
+        elif "-sources" not in body or "-javadoc" not in body:
+            problems.append(f"profile {pid} does not attach sources and javadoc jars")
+    return problems
+
+
+def central_server_id(pom_text: str) -> str:
+    m = re.search(r"<publishingServerId>([^<]+)</publishingServerId>", pom_text)
+    return m.group(1) if m else "central"
+
+
+def settings_has_server(settings: Path, server_id: str) -> bool:
+    return settings.exists() and re.search(rf"<id>\s*{re.escape(server_id)}\s*</id>", settings.read_text()) is not None
+
+
+# ── Shell helpers ──────────────────────────────────────────────────────────────
+
+class ReleaseError(Exception):
+    pass
+
+
+@dataclass
+class State:
+    dry_run: bool = False
+    root: Path = REPO_ROOT
+    done: dict = field(default_factory=lambda: {
+        "files rewritten": False, "tests passed": False, "jars built": False, "deployed to Central": False,
+        "committed": False, "tag created locally": False, "pushed main": False, "tag pushed": False,
+        "GitHub release created": False, "Pages triggered": False})
+
+    def run(self, cmd: list, *, check: bool = True) -> subprocess.CompletedProcess:
+        print("   $", " ".join(str(c) for c in cmd))
+        if self.dry_run:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        r = subprocess.run([str(c) for c in cmd], cwd=self.root, text=True)
+        if check and r.returncode != 0:
+            raise ReleaseError(f"command failed (exit {r.returncode}): {' '.join(str(c) for c in cmd)}")
+        return r
+
+
+def capture(cmd: list, root: Path) -> subprocess.CompletedProcess:
+    return subprocess.run([str(c) for c in cmd], cwd=root, text=True, capture_output=True)
+
+
+def gpg_sign_check() -> tuple[bool, str]:
+    """Sign a dummy text the way maven-gpg-plugin does (loopback pinentry, no tty)."""
+    cmd = ["gpg", "--batch", "--yes", "--pinentry-mode", "loopback", "--clearsign", "-o", os.devnull]
+    pw = os.environ.get("MAVEN_GPG_PASSPHRASE")
+    stdin = "release-check\n"
+    if pw is not None:
+        cmd[1:1] = ["--passphrase-fd", "3"]
+    try:
+        if pw is None:
+            r = subprocess.run(cmd, input=stdin, text=True, capture_output=True, timeout=60)
+        else:
+            rfd, wfd = os.pipe()
+            os.write(wfd, (pw + "\n").encode())
+            os.close(wfd)
+            r = subprocess.run(cmd, input=stdin, text=True, capture_output=True, timeout=60,
+                               pass_fds=(rfd,), preexec_fn=lambda: os.dup2(rfd, 3))
+            os.close(rfd)
+    except subprocess.TimeoutExpired:
+        return False, "gpg timed out (waiting for a passphrase?)"
+    return r.returncode == 0, r.stderr.strip()[-200:]
+
+
+# ── Steps ──────────────────────────────────────────────────────────────────────
+
+def validate(st: State, args) -> None:
+    root = st.root
+    print("Step 1: validate")
+
+    def need(ok: bool, msg: str, would: str) -> None:
+        if ok:
+            print(f"   ok: {would}")
+        elif st.dry_run:
+            print(f"   would check: {would} (not satisfied here: {msg})")
+        else:
+            raise ReleaseError(msg)
+
+    branch = capture(["git", "rev-parse", "--abbrev-ref", "HEAD"], root).stdout.strip()
+    need(branch == "main", f"branch is '{branch}', releases are made from main", "branch is main")
+    dirty = capture(["git", "status", "--porcelain"], root).stdout.strip()
+    need(not dirty, "working tree has uncommitted changes:\n" + dirty, "working tree is clean")
+    if not args.github_release_only:
+        cl = root / "CHANGELOG.md"
+        need(cl.exists() and unreleased_has_content(cl.read_text()),
+             "CHANGELOG.md has no real content under '## [Unreleased]' (empty ### headings do not count)",
+             "CHANGELOG.md has content under [Unreleased]")
+    tools = ["git", "gh"] if args.github_release_only else \
+        ["git", "mvn", "gh"] + ([] if args.no_deploy else ["gpg"])
+    for tool in tools:
+        need(shutil.which(tool) is not None, f"'{tool}' not found on PATH", f"{tool} is installed")
+    if shutil.which("gh") and not st.dry_run:
+        need(capture(["gh", "auth", "status"], root).returncode == 0,
+             "`gh` is not authenticated, run `gh auth login`", "gh auth status succeeds")
+    else:
+        print("   would check: gh auth status succeeds")
+    if not args.github_release_only and not args.no_deploy:
+        sid = central_server_id((root / "pom.xml").read_text())
+        settings = Path.home() / ".m2" / "settings.xml"
+        need(settings_has_server(settings, sid), f"no <server> with <id>{sid}</id> in {settings} (Maven Central token)",
+             f"~/.m2/settings.xml has the Central server '{sid}'")
+        if st.dry_run:
+            print("   would check: gpg signs non-interactively (--batch --pinentry-mode loopback)")
+        else:
+            ok, err = gpg_sign_check()
+            need(ok, "GPG cannot sign non-interactively (cache the passphrase in gpg-agent or set "
+                     "MAVEN_GPG_PASSPHRASE): " + err, "gpg signs non-interactively")
+
+
+def asset_paths(root: Path, version: str, with_minimal: bool) -> dict[str, Path]:
+    d = root / ".release-assets"  # outside target/ because `mvn clean deploy` wipes target/
+    jars = {"universal": d / "condensed-data.jar",
+            "reader": d / f"condensed-data-{version}-reader.jar",
+            "jmc": d / f"condensed-data-{version}-jmc.jar"}
     if with_minimal:
-        cmd += ["--with-minimal", "--minimal-output-dir", str(MINIMAL_JARS_DIR)]
-    run(cmd, dry_run=dry_run, cwd=REPO_ROOT)
-
-
-def collect_release_jars(with_minimal: bool) -> list[Path]:
-    """Collect all JARs to attach to the GitHub Release."""
-    jars = [UNIVERSAL_JAR]
-    if PLATFORM_JARS_DIR.exists():
-        jars += sorted(PLATFORM_JARS_DIR.glob("*.jar"))
-    if with_minimal and MINIMAL_JARS_DIR.exists():
-        jars += sorted(MINIMAL_JARS_DIR.glob("*.jar"))
+        jars["minimal"] = d / "condensed-data-minimal.jar"
     return jars
 
 
-def push_tag(version: str, dry_run: bool) -> None:
-    run(["git", "push", "origin", "main"], dry_run=dry_run, cwd=REPO_ROOT)
-    run(["git", "push", "origin", f"v{version}"], dry_run=dry_run, cwd=REPO_ROOT)
+def build_jars(st: State, version: str, with_minimal: bool) -> dict[str, Path]:
+    print("Step 4: build the published jars and check their sizes")
+    root = st.root
+    target = root / "target"
+    st.run(["mvn", "-B", "-ntp", "clean", "package", "-Dmaven.test.skip=true", "-P" + ",".join(DISABLED_PROFILES)])
+    fj_dir = target / "femtojar-jars"
+    cmd = [sys.executable, root / "reduce-jar.py", "femtojar", target / "condensed-data.jar", fj_dir]
+    if not with_minimal:
+        cmd.append("--skip-proguard")
+    st.run(cmd)
+    jars = asset_paths(root, version, with_minimal)
+    if st.dry_run:
+        print("   would check sizes against", SIZE_LIMITS)
+    else:
+        (root / ".release-assets").mkdir(exist_ok=True)
+        shutil.copy2(target / "condensed-data.jar", jars["universal"])
+        shutil.copy2(target / f"condensed-data-{version}-reader.jar", jars["reader"])
+        shutil.copy2(target / f"condensed-data-{version}-jmc.jar", jars["jmc"])
+        if with_minimal:
+            shutil.copy2(fj_dir / "condensed-data-zopfli-proguard.jar", jars["minimal"])
+        problems = check_sizes(jars) + check_sizes({"compressed": fj_dir / "condensed-data-zopfli.jar"})
+        for k, p in jars.items():
+            print(f"   {k:10} {p.name:42} {p.stat().st_size:>10} bytes (limit {SIZE_LIMITS[k]})")
+        if problems:
+            raise ReleaseError("jar size limits exceeded:\n   " + "\n   ".join(problems))
+    st.done["jars built"] = True
+    return jars
 
 
-def create_github_release(version: str, jars: list[Path], dry_run: bool) -> None:
-    notes = (
-        f"## cjfr v{version}\n\n"
-        "See [GETTING_STARTED.md](https://parttimenerd.github.io/condensed-data/getting-started/) "
-        "for installation instructions.\n\n"
-        "### JAR variants\n\n"
-        "See [JAR Release Selection](https://parttimenerd.github.io/condensed-data/jar-releases/) "
-        "for guidance on which JAR to download.\n\n"
-        "| File | Description |\n"
-        "|---|---|\n"
-        "| `condensed-data.jar` | Universal JAR (all platforms, ~8.7 MB) |\n"
-        "| `condensed-data-<platform>.jar` | Platform-specific JAR (~2.1 MB) |\n"
-        "| `condensed-data-<platform>-inflaterless.jar` | No `inflate` support (~1.5 MB) |\n"
-        "| `condensed-data-<platform>-minimal.jar` | LZ4-only, smallest (~500 KB) |\n"
-        "| `condensed-data-<platform>-inflaterless-minimal.jar` | Smallest agent JAR (~440 KB) |\n"
-    )
+def deploy(st: State) -> None:
+    print("Step 5: deploy to Maven Central")
+    pom = st.root / "pom.xml"
+    problems = check_pom_publication(pom.read_text(), get_pom_version(pom))
+    if st.dry_run:
+        # in a dry run the pom still has the old version, which is fine; only report profile problems
+        problems = [p for p in problems if "SNAPSHOT" not in p]
+    for p in problems:
+        print("   problem:", p)
+    if problems and not st.dry_run:
+        raise ReleaseError("publication profiles not usable:\n   " + "\n   ".join(problems))
+    st.run(["mvn", "-B", "-ntp", "clean", "deploy", "-DskipTests",
+            "-P" + ",".join(PUBLISH_PROFILES + DISABLED_PROFILES)])
+    st.done["deployed to Central"] = True
 
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False) as f:
-        f.write(notes)
-        notes_file = f.name
 
+def release_notes(root: Path, version: str) -> str:
+    entry = changelog_entry(root / "CHANGELOG.md", version)
+    notes = entry + "\n\n" if entry else ""
+    return notes + (
+        "### Jars\n\n"
+        "| File | Description |\n|---|---|\n"
+        "| `condensed-data.jar` | Universal jar (CLI, agent, reader, writer) |\n"
+        f"| `condensed-data-{version}-reader.jar` | Standalone reader library (no JMC, CLI or agent) |\n"
+        f"| `condensed-data-{version}-jmc.jar` | OSGi bundle for JMC |\n"
+        "| `condensed-data-minimal.jar` | Smallest CLI/agent jar (femtojar, ZopFli, ProGuard) |\n\n"
+        "Also on Maven Central as `me.bechberger:condensed-data`, `condensed-data-reader` and "
+        "`condensed-data-jmc`. See the [jar guide](https://parttimenerd.github.io/condensed-data/jar-releases/).\n")
+
+
+def github_release(st: State, version: str, assets: list[Path]) -> None:
+    print(f"Step 8: GitHub release v{version}")
+    tag = f"v{version}"
+    notes = st.root / ".release-notes.md"
     try:
-        cmd = [
-            "gh", "release", "create", f"v{version}",
-            "--title", f"v{version}",
-            "--notes-file", notes_file,
-        ] + [str(j) for j in jars]
-        run(cmd, dry_run=dry_run, cwd=REPO_ROOT)
+        if not st.dry_run:
+            notes.write_text(release_notes(st.root, version))
+        if not st.dry_run and capture(["gh", "release", "view", tag], st.root).returncode == 0:
+            # e.g. made by the manual release.yml workflow: edit it instead of failing
+            print(f"   release {tag} exists already, updating notes and assets")
+            st.run(["gh", "release", "edit", tag, "--title", tag, "--notes-file", notes])
+            st.run(["gh", "release", "upload", tag, "--clobber", *assets])
+        else:
+            st.run(["gh", "release", "create", tag, "--title", tag, "--notes-file", notes, *assets])
     finally:
-        os.unlink(notes_file)
+        if notes.exists():
+            notes.unlink()
+    st.done["GitHub release created"] = True
 
 
-def trigger_pages_deploy(dry_run: bool) -> None:
-    run(
-        ["gh", "workflow", "run", "pages.yml", "--ref", "main"],
-        dry_run=dry_run, cwd=REPO_ROOT,
-    )
+def trigger_pages(st: State) -> None:
+    print("Step 9: trigger the Pages deploy")
+    st.run(["gh", "workflow", "run", "pages.yml", "--ref", "main"])
+    st.done["Pages triggered"] = True
 
 
-def bump_to_snapshot(version: str, dry_run: bool) -> None:
-    snap = next_snapshot(version)
-    print(f"\nBumping to next development version: {snap}")
-    set_pom_version(snap, dry_run)
-    run(["git", "add", "pom.xml"], dry_run=dry_run, cwd=REPO_ROOT)
-    run(
-        ["git", "commit", "-m", f"chore: bump to {snap}"],
-        dry_run=dry_run, cwd=REPO_ROOT,
-    )
-    run(["git", "push", "origin", "main"], dry_run=dry_run, cwd=REPO_ROOT)
+def report(st: State, version: str, ok: bool) -> None:
+    if st.dry_run:
+        print("\nDry run finished: nothing was executed or changed.")
+        return
+    print("\nStatus:", "done" if ok else "FAILED")
+    for k, v in st.done.items():
+        print(f"   {k}: {'yes' if v else 'no'}")
+    d = st.done
+    if ok:
+        if not st.dry_run and d["GitHub release created"]:
+            print(f"   https://github.com/{REPO_SLUG}/releases/tag/v{version}")
+        return
+    print("\nHow to continue:")
+    if d["deployed to Central"] and not d["tag pushed"]:
+        print("   Central has this version already: do NOT deploy again (versions are immutable).")
+        print(f"   Files were not rolled back. Commit them (git commit -am 'Bump version to {version}'), "
+              f"tag v{version}, git push origin main, git push origin v{version}, then run\n"
+              "   python3 release.py --github-release-only")
+    elif d["tag pushed"]:
+        print("   python3 release.py --github-release-only")
+    else:
+        print("   fix the problem and run the same command again (files were restored)")
 
 
-# ---------------------------------------------------------------------------
-# Main
-# ---------------------------------------------------------------------------
+def release(args, root: Path = REPO_ROOT) -> int:
+    st = State(dry_run=args.dry_run, root=root)
+    pom = root / "pom.xml"
+    current = get_pom_version(pom)
+    if args.github_release_only or args.no_bump:
+        kind = None
+    else:
+        kind = "major" if args.major else "patch" if args.patch else "minor"
+    version = release_version(current, kind)
+    tag = f"v{version}"
+    if st.dry_run:
+        print("=== DRY RUN, nothing is changed ===\n")
+    print(f"pom.xml version: {current}\nrelease version: {version} "
+          f"({'no bump' if kind is None else kind + ' bump'})\n")
+    backups = Backups()
+    try:
+        validate(st, args)
+
+        if args.github_release_only:
+            assets = [p for p in asset_paths(root, version, not args.no_minimal).values() if p.exists()]
+            if not assets and (root / "target").is_dir():  # fall back to a plain build output
+                assets = [p for p in (root / "target").glob(f"condensed-data-{version}*.jar")
+                          if not p.name.endswith(("sources.jar", "javadoc.jar"))]
+            if not assets and not st.dry_run:
+                raise ReleaseError("no jars in .release-assets/ or target/: build them first")
+            print("assets:", [p.name for p in assets] or "(none found; a real run needs them)")
+            github_release(st, version, assets)
+            trigger_pages(st)
+            report(st, version, True)
+            return 0
+
+        print(f"Step 2: rewrite files for {version}")
+        if st.dry_run:
+            snippets = [str(f.relative_to(root)) for f in find_snippet_files(root) if snippet_versions(f)]
+            print(f"   would set the pom.xml version {current} -> {version}")
+            print(f"   would set the dependency snippet versions in {snippets}")
+            print(f"   would rename '## [Unreleased]' to '## [{version}] - {date.today().isoformat()}' "
+                  "with a fresh Unreleased block")
+        else:
+            changed = apply_file_updates(root, current, version, backups)
+            print("   changed:", [str(c.relative_to(root)) for c in changed])
+            st.done["files rewritten"] = True
+
+        print("Step 3: tests")
+        if args.skip_tests:
+            print("   skipped (--skip-tests)")
+        else:
+            st.run(["mvn", "-B", "-ntp", "clean", "test"])
+            st.done["tests passed"] = True
+
+        assets = list(build_jars(st, version, not args.no_minimal).values())
+
+        if args.no_deploy:
+            print("Step 5: Maven Central skipped (--no-deploy)")
+        else:
+            deploy(st)
+
+        print(f"Step 6: commit and tag {tag}")
+        paths = [pom, root / "CHANGELOG.md"] + [f for f in find_snippet_files(root) if snippet_versions(f)]
+        st.run(["git", "add", "--", *[str(p.relative_to(root)) for p in paths]])
+        st.run(["git", "commit", "-m", f"Bump version to {version}"])
+        st.done["committed"] = True
+        st.run(["git", "tag", "-a", tag, "-m", f"Release {tag}"])
+        st.done["tag created locally"] = True
+
+        if args.no_push:
+            print("Steps 7-9 skipped (--no-push). To finish: git push origin main && "
+                  f"git push origin {tag} && python3 release.py --github-release-only")
+        else:
+            print("Step 7: push main and the tag (only these two)")
+            st.run(["git", "push", "origin", "main"])
+            st.done["pushed main"] = True
+            st.run(["git", "push", "origin", tag])
+            st.done["tag pushed"] = True
+            github_release(st, version, assets)
+            trigger_pages(st)
+            if not st.dry_run:
+                shutil.rmtree(root / ".release-assets", ignore_errors=True)
+        report(st, version, True)
+        return 0
+    except (ReleaseError, ValueError, OSError, subprocess.SubprocessError) as e:
+        print(f"\nERROR: {e}", file=sys.stderr)
+        d = st.done
+        if not st.dry_run:
+            if d["tag created locally"] and not d["tag pushed"]:
+                st.run(["git", "tag", "-d", tag], check=False)
+                d["tag created locally"] = False
+            if d["committed"] and not d["pushed main"] and not d["deployed to Central"]:
+                st.run(["git", "reset", "--mixed", "HEAD~1"], check=False)
+                d["committed"] = False
+            if not d["deployed to Central"] and not d["pushed main"]:
+                backups.restore()
+                d["files rewritten"] = False
+                print("   files restored from the backups")
+        report(st, version, False)
+        return 1
+    finally:
+        backups.discard()
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--major", action="store_true", help="bump the major version")
+    g.add_argument("--minor", action="store_true", help="bump the minor version (default)")
+    g.add_argument("--patch", action="store_true", help="bump the patch version")
+    g.add_argument("--no-bump", action="store_true", help="release the version in pom.xml as is")
+    p.add_argument("--dry-run", action="store_true", help="print every step and command, change nothing")
+    p.add_argument("--no-push", action="store_true", help="stop after commit and tag")
+    p.add_argument("--no-deploy", action="store_true", help="skip Maven Central")
+    p.add_argument("--skip-tests", action="store_true", help="skip mvn clean test")
+    p.add_argument("--no-minimal", action="store_true", help="skip the ProGuard minimal jar")
+    p.add_argument("--github-release-only", action="store_true",
+                   help="only the GitHub release (+ Pages) for the pom version (already tagged and deployed)")
+    return p
+
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Release orchestration for condensed-data / cjfr.",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=__doc__,
-    )
-    parser.add_argument("version", help="Release version, e.g. 0.2.0")
-    parser.add_argument(
-        "--dry-run", action="store_true",
-        help="Print all commands without executing them",
-    )
-    parser.add_argument(
-        "--skip-tests", action="store_true",
-        help="Pass -DskipTests to Maven build",
-    )
-    parser.add_argument(
-        "--no-minimal", action="store_true",
-        help="Skip femtojar/ProGuard minimal JAR variants (faster, but no *-minimal.jar files)",
-    )
-    args = parser.parse_args()
-
-    version = args.version
-    dry_run = args.dry_run
-    with_minimal = not args.no_minimal
-
-    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        print(f"ERROR: version must be X.Y.Z, got '{version}'", file=sys.stderr)
-        sys.exit(1)
-
-    if dry_run:
-        print("=== DRY RUN — no changes will be made ===\n")
-
-    print(f"Releasing cjfr v{version}\n")
-
-    print("Step 1: Checking prerequisites")
-    check_git_clean(dry_run)
-    check_gh_auth()
-
-    current = get_current_version()
-    print(f"  Current version: {current}")
-
-    print(f"\nStep 2: Set release version in pom.xml → {version}")
-    set_pom_version(version, dry_run)
-
-    print(f"\nStep 3: Commit and tag v{version}")
-    git_commit_and_tag(version, dry_run)
-
-    print(f"\nStep 4: Build universal JAR (skip_tests={args.skip_tests})")
-    build_universal_jar(args.skip_tests, dry_run)
-
-    print(f"\nStep 5: Build platform JAR matrix (with_minimal={with_minimal})")
-    build_platform_jars(with_minimal, dry_run)
-
-    print(f"\nStep 6: Push tag v{version} to origin")
-    push_tag(version, dry_run)
-
-    print(f"\nStep 7: Create GitHub Release v{version}")
-    jars = collect_release_jars(with_minimal)
-    print(f"  Attaching {len(jars)} JAR(s):")
-    for j in jars:
-        size = j.stat().st_size // 1024 if j.exists() else 0
-        print(f"    {j.name} ({size} KB)")
-    create_github_release(version, jars, dry_run)
-
-    print(f"\nStep 8: Trigger GitHub Pages deploy")
-    trigger_pages_deploy(dry_run)
-
-    print(f"\nStep 9: Bump to next SNAPSHOT version")
-    bump_to_snapshot(version, dry_run)
-
-    print(f"\n✓ Release v{version} complete.")
-    print(f"  GitHub Release: https://github.com/parttimenerd/condensed-data/releases/tag/v{version}")
-    print(f"  Docs site:      https://parttimenerd.github.io/condensed-data/")
+    sys.exit(release(build_parser().parse_args()))
 
 
 if __name__ == "__main__":
