@@ -213,7 +213,9 @@ public class AgentIO {
                     public void write(byte @NotNull [] b, int off, int len) {
                         writeOutput(new String(b, off, len, StandardCharsets.UTF_8));
                     }
-                });
+                },
+                false,
+                StandardCharsets.UTF_8);
     }
 
     /** Read the available output from the agent and advance the byte counter in the file */

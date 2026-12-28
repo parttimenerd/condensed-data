@@ -142,6 +142,10 @@ public class PrintCommand implements Callable<Integer> {
     }
 
     private Integer callInner() {
+        if (json && xml) {
+            System.err.println("Error: --json and --xml cannot be combined");
+            return 2;
+        }
         List<Pattern> filterPatterns = buildFilterPatterns();
         List<Pattern> categoryPatterns = buildCategoryPatterns();
         var reader = CombiningJFRReader.fromPaths(inputFiles);
@@ -552,8 +556,43 @@ public class PrintCommand implements Callable<Integer> {
         return xmlEscape(value.toString());
     }
 
+    /**
+     * Characters XML 1.0 cannot carry (control characters other than tab, line feed and carriage
+     * return, unpaired surrogates, U+FFFE, U+FFFF) are replaced by U+FFFD
+     */
+    static String xmlSafe(String s) {
+        StringBuilder sb = null;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            boolean ok;
+            if (Character.isHighSurrogate(c)
+                    && i + 1 < s.length()
+                    && Character.isLowSurrogate(s.charAt(i + 1))) {
+                if (sb != null) {
+                    sb.append(c).append(s.charAt(i + 1));
+                }
+                i++;
+                continue;
+            }
+            ok =
+                    c == '\t'
+                            || c == '\n'
+                            || c == '\r'
+                            || (c >= 0x20 && c <= 0xD7FF)
+                            || (c >= 0xE000 && c <= 0xFFFD);
+            if (!ok && sb == null) {
+                sb = new StringBuilder(s.length()).append(s, 0, i);
+            }
+            if (sb != null) {
+                sb.append(ok ? c : '\uFFFD');
+            }
+        }
+        return sb == null ? s : sb.toString();
+    }
+
     private static String xmlEscape(String s) {
-        return s.replace("&", "&amp;")
+        return xmlSafe(s)
+                .replace("&", "&amp;")
                 .replace("<", "&lt;")
                 .replace(">", "&gt;")
                 .replace("\"", "&quot;")
@@ -733,13 +772,29 @@ public class PrintCommand implements Callable<Integer> {
         return sb.toString();
     }
 
-    private static String jsonEscape(String s) {
-        return s.replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("/", "\\/")
-                .replace("\n", "\\n")
-                .replace("\r", "\\r")
-                .replace("\t", "\\t");
+    static String jsonEscape(String s) {
+        StringBuilder sb = new StringBuilder(s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '\\' -> sb.append("\\\\");
+                case '"' -> sb.append("\\\"");
+                case '/' -> sb.append("\\/");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                case '\b' -> sb.append("\\b");
+                case '\f' -> sb.append("\\f");
+                default -> {
+                    if (c < 0x20) {
+                        sb.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+                }
+            }
+        }
+        return sb.toString();
     }
 
     // ── text value formatting ─────────────────────────────────────────────────

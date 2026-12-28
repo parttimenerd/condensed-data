@@ -243,10 +243,19 @@ public class AgentCommand implements Callable<Integer> {
         return match.pid();
     }
 
+    /** An argument that looks like an option is one: it is an error, not a JVM name filter */
+    private static boolean isUnknownOption(String argument) {
+        return argument.startsWith("-") && !argument.matches("-?\\d+");
+    }
+
     public Integer call() {
         if (target.isEmpty()) {
             listVMs();
             return 0;
+        }
+        if (isUnknownOption(target)) {
+            System.err.println("Error: Unknown option: " + target);
+            return 2;
         }
         if (target.equalsIgnoreCase("all")) {
             return executeForAll(List.of("status"));
@@ -273,7 +282,8 @@ public class AgentCommand implements Callable<Integer> {
             if (isStart) {
                 // Capture output so we can detect "already running" and treat it as a note
                 ByteArrayOutputStream capture = new ByteArrayOutputStream();
-                PrintStream captureStream = new PrintStream(capture);
+                PrintStream captureStream =
+                        new PrintStream(capture, true, java.nio.charset.StandardCharsets.UTF_8);
                 PrintStream originalOut = System.out;
                 System.setOut(captureStream);
                 int result;
@@ -320,6 +330,10 @@ public class AgentCommand implements Callable<Integer> {
         // Help/version aliases should still be handled by the CLI framework.
         if (Set.of("help", "-h", "--help", "-V", "--version").contains(firstArg)) {
             return -1;
+        }
+        if (isUnknownOption(firstArg)) {
+            System.err.println("Error: Unknown option: " + firstArg);
+            return 2;
         }
         // For all other known subcommands, TARGET is required first.
         if (subcommandNames().contains(firstArg)) {

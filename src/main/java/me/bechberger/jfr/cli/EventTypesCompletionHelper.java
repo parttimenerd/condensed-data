@@ -178,7 +178,7 @@ public class EventTypesCompletionHelper {
                         MessageDigest.getInstance("SHA-1")
                                 .digest(
                                         (path.toString() + Files.getLastModifiedTime(path))
-                                                .getBytes()))
+                                                .getBytes(java.nio.charset.StandardCharsets.UTF_8)))
                 .substring(0, 20);
     }
 

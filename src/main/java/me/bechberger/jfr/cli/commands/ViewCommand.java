@@ -696,6 +696,9 @@ public class ViewCommand implements Callable<Integer> {
             return result;
         }
         if (value instanceof Instant instant) return formatJsonInstant(instant);
+        // JSON has no NaN or Infinity: null, as for print --json
+        if (value instanceof Double d && !Double.isFinite(d)) return null;
+        if (value instanceof Float f && !Float.isFinite(f)) return null;
         if (value instanceof Number || value instanceof Boolean) return value;
         return value.toString();
     }

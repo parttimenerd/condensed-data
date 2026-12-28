@@ -316,10 +316,12 @@ public class Benchmark {
             boolean keepCondensedFile,
             boolean inflateCondensedFile,
             boolean keepInflatedFile) {
+        var cjfrFile =
+                jfrFile.file.resolveSibling(
+                        jfrFile.file.getFileName() + "_" + configuration.name() + ".cjfr");
+        var inflatedFile = cjfrFile.resolveSibling(cjfrFile.getFileName() + ".inflated.jfr");
+        boolean succeeded = false;
         try {
-            var cjfrFile =
-                    jfrFile.file.resolveSibling(
-                            jfrFile.file.getFileName() + "_" + configuration.name() + ".cjfr");
             long start;
             try (var out =
                     new CondensedOutputStream(
@@ -357,9 +359,20 @@ public class Benchmark {
                             + "s, size: "
                             + result.size()
                             + " bytes");
+            succeeded = true;
             return result;
         } catch (Exception e) {
             throw new RuntimeException(e);
+        } finally {
+            if (!succeeded) {
+                // a failed benchmark leaves no partial output
+                try {
+                    Files.deleteIfExists(cjfrFile);
+                    Files.deleteIfExists(inflatedFile);
+                } catch (IOException ignored) {
+                    // nothing more to do
+                }
+            }
         }
     }
 
