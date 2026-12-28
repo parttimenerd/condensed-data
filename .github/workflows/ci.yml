@@ -28,16 +28,16 @@ jobs:
     steps:
     - uses: actions/checkout@v5
 
-    - name: Set up JDK 17 (required by JMC toolchain)
+    - name: Set up JDK 17 (only for the toolchain of the JMC core build)
       uses: actions/setup-java@v5
       with:
         java-version: 17
         distribution: 'sapmachine'
 
-    - name: Set up JDK 21 (primary)
+    - name: Set up JDK 25 (primary)
       uses: actions/setup-java@v5
       with:
-        java-version: 21
+        java-version: 25
         distribution: 'sapmachine'
 
     - name: Get JMC HEAD SHA
@@ -79,10 +79,10 @@ jobs:
     steps:
     - uses: actions/checkout@v5
 
-    - name: Set up JDK 21 (primary)
+    - name: Set up JDK 25 (primary)
       uses: actions/setup-java@v5
       with:
-        java-version: 21
+        java-version: 25
         distribution: 'sapmachine'
 
     - name: Get JMC HEAD SHA

@@ -10,6 +10,8 @@ Per-bug detail lives in [BUGS.md](BUGS.md); this file summarizes user-visible ch
 ## [Unreleased]
 
 ### Breaking changes
+- **The minimum JDK is now 25** (the library, the CLI and the agent are compiled with `--release 25`;
+  before: 17). The released jars and the platform jars need JDK 25 or newer.
 - **Condensed format version 4: files written by older versions (1 to 3) are not read and must be
   regenerated** from the original recordings. They are rejected with `Unsupported old
   condensed-data format version N ... re-condense the original recording` (not read as garbage and

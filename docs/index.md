@@ -65,7 +65,7 @@ curl -L -o cjfr.jar https://github.com/parttimenerd/condensed-data/releases/late
 alias cjfr='java -jar '"$(pwd)"'/cjfr.jar'
 ```
 
-Requires JDK 17+. The JAR is self-contained; no installation, no classpath setup.
+Requires JDK 25+. The JAR is self-contained; no installation, no classpath setup.
 
 ## Quick example
 

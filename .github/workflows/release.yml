@@ -8,7 +8,7 @@ on:
         required: true
 
 env:
-  JAVA_VERSION: '21'
+  JAVA_VERSION: '25'
   JAVA_DISTRO: 'sapmachine'
 
 jobs:
@@ -21,13 +21,13 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Set up JDK 17 (required by JMC toolchain)
+      - name: Set up JDK 17 (only for the toolchain of the JMC core build)
         uses: actions/setup-java@v5
         with:
           java-version: 17
           distribution: 'sapmachine'
 
-      - name: Set up JDK 21 (primary)
+      - name: Set up JDK 25 (primary)
         uses: actions/setup-java@v5
         with:
           java-version: ${{ env.JAVA_VERSION }}

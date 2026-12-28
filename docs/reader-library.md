@@ -11,7 +11,7 @@ without taking the full CLI, agent, or JMC classes as dependencies.
 
 **Size:** ~500 KB + `lz4-java` (~700 KB). No JMC, no femtocli, no agent code.
 
-**Requires:** Java 17+
+**Requires:** Java 25 or newer
 
 ---
 

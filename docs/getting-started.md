@@ -24,7 +24,7 @@ curl -L -o cjfr.jar https://github.com/parttimenerd/condensed-data/releases/late
 alias cjfr='java -jar '"$(pwd)"'/cjfr.jar'
 ```
 
-Requires JDK 17+. Or build from source:
+Requires JDK 25+. Or build from source:
 
 ```shell
 git clone --recurse-submodules https://github.com/parttimenerd/condensed-data.git
@@ -168,7 +168,7 @@ and multi-file queries.
 
 **`cjfr inflate` fails or produces an empty JFR**
 
-Make sure you are using the full JAR (not an inflaterless variant) and JDK 17+.
+Make sure you are using the full JAR (not an inflaterless variant) and JDK 25+.
 Inflaterless JARs are labelled `*-inflaterless*` in the filename.
 
 **Agent attaches but nothing is recorded**
