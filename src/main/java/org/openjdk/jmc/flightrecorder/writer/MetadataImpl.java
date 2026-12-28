@@ -64,6 +64,8 @@ final class MetadataImpl {
     private static final String REGION_KEY = "region";
     private static final String DIMENSION_KEY = "dimension";
     private static final String ANNOTATION_KEY = "annotation";
+    private static final String SETTING_KEY = "setting";
+    private static final String DEFAULT_VALUE_KEY = "defaultValue";
     private static final String VAL_1_VALUE = "1";
 
     // cjfr addition: attribute keys for the metadata <region> element, so the recording's original
@@ -115,6 +117,8 @@ final class MetadataImpl {
         storeString(REGION_KEY);
         storeString(DIMENSION_KEY);
         storeString(ANNOTATION_KEY);
+        storeString(SETTING_KEY);
+        storeString(DEFAULT_VALUE_KEY);
         storeString(GMT_OFFSET_KEY);
         storeString(LOCALE_KEY);
     }
@@ -458,6 +462,47 @@ final class MetadataImpl {
                 .writeInt(stringTable.size());
     }
 
+    /** cjfr addition: a setting descriptor of an event type (metadata {@code <setting>} element) */
+    record EventSetting(
+            String name, TypeImpl type, String defaultValue, List<Annotation> annotations) {}
+
+    private final Map<String, List<EventSetting>> eventSettings = new ConcurrentHashMap<>();
+
+    /** cjfr addition: set the setting descriptors of the event type, they are written with it */
+    void setEventSettings(String eventTypeName, List<EventSetting> settings) {
+        for (EventSetting setting : settings) {
+            storeString(SETTING_KEY);
+            storeString(setting.name());
+            storeString(String.valueOf(setting.type().getId()));
+            storeString(DEFAULT_VALUE_KEY);
+            storeString(setting.defaultValue() == null ? "" : setting.defaultValue());
+            storeAnnotationStrings(setting.annotations());
+            for (Annotation annotation : setting.annotations()) {
+                storeString(String.valueOf(annotation.getType().getId()));
+            }
+        }
+        eventSettings.put(eventTypeName, List.copyOf(settings));
+    }
+
+    List<EventSetting> eventSettings(String eventTypeName) {
+        return eventSettings.getOrDefault(eventTypeName, List.of());
+    }
+
+    private void writeSetting(LEB128Writer writer, EventSetting setting) {
+        writer.writeInt(stringIndex(SETTING_KEY))
+                .writeInt(3)
+                .writeInt(stringIndex(NAME_KEY))
+                .writeInt(stringIndex(setting.name()))
+                .writeInt(stringIndex(CLASS_KEY))
+                .writeInt(stringIndex(String.valueOf(setting.type().getId())))
+                .writeInt(stringIndex(DEFAULT_VALUE_KEY))
+                .writeInt(stringIndex(setting.defaultValue() == null ? "" : setting.defaultValue()))
+                .writeInt(setting.annotations().size());
+        for (Annotation annotation : setting.annotations()) {
+            writeAnnotation(writer, annotation);
+        }
+    }
+
     private void writeType(LEB128Writer writer, TypeImpl type) {
         // cjfr guard (Bug: "N is not a valid Java type" from jfr view/metadata on inflated files):
         // the JDK reader runs the type name through Checks.isClassName and throws an opaque
@@ -491,7 +536,11 @@ final class MetadataImpl {
         if (type.isSimple()) {
             writer.writeInt(stringIndex(SIMPLE_TYPE_KEY)).writeInt(stringIndex(TRUE_VALUE));
         }
-        writer.writeInt(type.getFields().size() + type.getAnnotations().size());
+        List<EventSetting> settings = eventSettings.getOrDefault(type.getTypeName(), List.of());
+        writer.writeInt(type.getFields().size() + type.getAnnotations().size() + settings.size());
+        for (EventSetting setting : settings) {
+            writeSetting(writer, setting);
+        }
         writeTypeFields(writer, type);
         writeTypeAnnotations(writer, type);
     }

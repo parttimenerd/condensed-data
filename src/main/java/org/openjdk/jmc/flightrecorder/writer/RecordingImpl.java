@@ -282,6 +282,36 @@ public final class RecordingImpl extends Recording {
         return registerAnnotationType(name, builder -> {});
     }
 
+    /**
+     * cjfr addition: add a setting descriptor (enabled, threshold, ...) to a registered event type,
+     * so the metadata of the written recording has it like the one of the source recording.
+     *
+     * @param settingType the type of the setting (a registered type, e.g. {@code
+     *     jdk.settings.Enabled}), its annotations are none
+     * @param annotations adds the annotations of the setting ({@code @Label}, ...)
+     */
+    public void addEventSetting(
+            String eventTypeName,
+            String name,
+            org.openjdk.jmc.flightrecorder.writer.api.Type settingType,
+            String defaultValue,
+            Consumer<TypeStructureBuilder> annotations) {
+        TypeStructureBuilderImpl builder = new TypeStructureBuilderImpl(types);
+        annotations.accept(builder);
+        var setting =
+                new MetadataImpl.EventSetting(
+                        name,
+                        (TypeImpl) settingType,
+                        defaultValue,
+                        new java.util.ArrayList<>(builder.build().getAnnotations()));
+        var all = new java.util.ArrayList<>(metadata.eventSettings(eventTypeName));
+        if (all.stream().anyMatch(e -> e.name().equals(name))) {
+            return;
+        }
+        all.add(setting);
+        metadata.setEventSettings(eventTypeName, all);
+    }
+
     @Override
     public TypeImpl registerAnnotationType(
             String name, Consumer<TypeStructureBuilder> builderCallback) {
