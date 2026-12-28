@@ -9,6 +9,20 @@ Per-bug detail lives in [BUGS.md](BUGS.md); this file summarizes user-visible ch
 
 ## [Unreleased]
 
+### Added
+
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+## [0.2.0] - 2026-12-28
+
 ### Breaking changes
 - **The minimum JDK is now 21** (the library, the CLI and the agent are compiled with `--release 21`;
   before: 17). The released jars need JDK 21 or newer. (JDK 25 class files cannot be processed by the
