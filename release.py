@@ -4,7 +4,7 @@ Release condensed-data (cjfr) to Maven Central and as a GitHub release.
 
 Steps (the version is NOT an argument; it is computed from pom.xml):
   1. Validate: clean working tree on branch main, real content under `## [Unreleased]`
-     in CHANGELOG.md, tools (mvn, gh, gpg unless --no-deploy), `gh auth status`,
+     in CHANGELOG.md, tools (mvn, gh, gpg unless --no-deploy), `gh auth status --hostname github.com`,
      Maven Central credentials, a non-interactive GPG signature.
   2. Compute the version (pom version without -SNAPSHOT, bumped unless --no-bump) and
      rewrite pom.xml and the default <reader.version> of publish-reader/pom.xml (the reader is
@@ -411,7 +411,7 @@ def validate(st: State, args) -> None:
     for tool in tools:
         need(shutil.which(tool) is not None, f"'{tool}' not found on PATH", f"{tool} is installed")
     if shutil.which("gh") and not st.dry_run:
-        need(capture(["gh", "auth", "status"], root).returncode == 0,
+        need(capture(["gh", "auth", "status", "--hostname", "github.com"], root).returncode == 0,
              "`gh` is not authenticated, run `gh auth login`", "gh auth status succeeds")
     else:
         print("   would check: gh auth status succeeds")
