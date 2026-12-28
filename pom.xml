@@ -192,6 +192,8 @@
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.2.2</version>
                 <configuration>
+                    <!-- the GC tests need G1 with parallel workers; a small CI runner would pick Serial GC -->
+                    <argLine>-XX:+UseG1GC -XX:ParallelGCThreads=2</argLine>
                     <includes>
                         <include>**/*Test.java</include>
                         <include>**/*Tests.java</include>
