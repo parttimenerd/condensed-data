@@ -17,6 +17,7 @@ import java.util.function.Consumer;
 import jdk.jfr.consumer.RecordedEvent;
 import jdk.jfr.consumer.RecordingFile;
 import me.bechberger.JFRReader;
+import me.bechberger.condensed.CondensedInputStream;
 import me.bechberger.condensed.ReadList;
 import me.bechberger.condensed.ReadStruct;
 import me.bechberger.condensed.types.ArrayType;
@@ -208,45 +209,68 @@ public class WritingJFRReader {
     }
 
     public @Nullable TypedValue readNextJFREvent() {
-        if (!eventsToEmit.isEmpty()) {
-            var event = eventsToEmit.poll();
-            fastWriteEvent(event);
-            maybeRotateChunk();
-            return event;
-        }
-        var event = reader.readNextEvent();
-        if (event == null) {
-            return null;
-        }
-        if (recording == null) {
-            Instant firstEventStart = null;
-            try {
-                firstEventStart = event.getInstant("startTime");
-            } catch (RuntimeException ignored) {
-                // event without a resolvable startTime; fall back to universe-derived value
+        // iterative: any number of deferred or empty combined events keeps the stack flat
+        while (true) {
+            if (!eventsToEmit.isEmpty()) {
+                var event = eventsToEmit.poll();
+                fastWriteEvent(event);
+                maybeRotateChunk();
+                return event;
             }
-            initRecording(firstEventStart);
+            var event = reader.readNextEvent();
+            if (event == null) {
+                return null;
+            }
+            if (recording == null) {
+                Instant firstEventStart = null;
+                try {
+                    firstEventStart = event.getInstant("startTime");
+                } catch (RuntimeException ignored) {
+                    // event without a resolvable startTime; fall back to universe-derived value
+                }
+                initRecording(firstEventStart);
+            }
+            noteSegment();
+            // Workaround for JMC Bug 2 (JMC_FIX.md): jdk.ActiveSetting.id carries a String event
+            // type name (remapped at condense time). The referenced event type may not be
+            // registered yet at this point in the stream — defer these events until close() when
+            // all types are guaranteed to be registered.
+            trackEventEnd(event);
+            if (BasicJFRWriter.EVENTS_WITH_TYPE_ID_FIELD.contains(event.getType().getName())) {
+                deferredActiveSettingEvents.add(event);
+                continue;
+            }
+            if (reconstitutor.isCombinedEvent(event)) {
+                combinedEventCount.put(
+                        event.getType().getName(),
+                        combinedEventCount.getOrDefault(event.getType().getName(), 0) + 1);
+                eventsToEmit.addAll(
+                        reconstitutor.reconstitute(this.reader.getInputStream(), event));
+                continue; // comes in handy when the combined events are empty
+            }
+            var evt = toTypedValue(event, true, ROOT_PATH);
+            fastWriteEvent(evt);
+            maybeRotateChunk();
+            return evt;
         }
-        // Workaround for JMC Bug 2 (JMC_FIX.md): jdk.ActiveSetting.id carries a String event
-        // type name (remapped at condense time). The referenced event type may not be registered
-        // yet at this point in the stream — defer these events until close() when all types are
-        // guaranteed to be registered.
-        trackEventEnd(event);
-        if (BasicJFRWriter.EVENTS_WITH_TYPE_ID_FIELD.contains(event.getType().getName())) {
-            deferredActiveSettingEvents.add(event);
-            return readNextJFREvent();
+    }
+
+    private @Nullable CondensedInputStream currentSegment;
+
+    /**
+     * A new input segment (a combined reader moved on): drops what is cached per segment, so
+     * nothing of a finished segment stays reachable but the JFR types and the schema registry.
+     */
+    private void noteSegment() {
+        var stream = reader.getInputStream();
+        if (stream != currentSegment) {
+            currentSegment = stream;
+            getSchemaRegistry().setCurrentSegment(reader.getSegmentStartTime());
+            typeMap.clear();
+            realTypeMap.clear();
+            conversionsCache.clear();
+            subStructCache.clear();
         }
-        if (reconstitutor.isCombinedEvent(event)) {
-            combinedEventCount.put(
-                    event.getType().getName(),
-                    combinedEventCount.getOrDefault(event.getType().getName(), 0) + 1);
-            eventsToEmit.addAll(reconstitutor.reconstitute(this.reader.getInputStream(), event));
-            return readNextJFREvent(); // comes in handy when the combined events
-        }
-        var evt = toTypedValue(event, true, ROOT_PATH);
-        fastWriteEvent(evt);
-        maybeRotateChunk();
-        return evt;
     }
 
     private void fastWriteEvent(TypedValue event) {
@@ -295,101 +319,170 @@ public class WritingJFRReader {
         }
         Predefined predef = type::getName;
         typeMap.put(type, predef);
+        if (type instanceof StructType<?, ?> structType) {
+            // one JFR type per name: the layout is the union of the layouts of all segments (see
+            // SchemaRegistry); a type created before this layout was known keeps its fields
+            getSchemaRegistry().observe(structType);
+        }
         Type realType = createType(type, isEvent);
         realTypeMap.put(type, realType);
-        if (type instanceof StructType<?, ?> structType) {
-            // the JFR writer has one type per name: a later struct type with the same name (from
-            // another class loader, JVM or application version) gets the first one's type
-            firstStructTypeOfRealType.putIfAbsent(realType, structType);
+        if (type instanceof StructType<?, ?>) {
+            getSchemaRegistry().freezeType(type.getName());
         }
         if (isEvent) {
-            inflatedEventTypeIdByName.put(type.getName(), realType.getId());
+            inflatedEventTypeIdByName.put(jfrTypeName(type), realType.getId());
         }
         return predef;
     }
 
-    /** The struct type whose fields define each registered JFR type */
-    private final Map<Type, StructType<?, ?>> firstStructTypeOfRealType = new IdentityHashMap<>();
+    private @Nullable SchemaRegistry schemaRegistry;
+
+    /** The name of the JFR type of a condensed type: its current name (after migrations) */
+    private String jfrTypeName(CondensedType<?, ?> type) {
+        return type instanceof StructType<?, ?>
+                ? getSchemaRegistry().canonicalType(type.getName())
+                : type.getName();
+    }
 
     /**
-     * Per struct type: the fields of its JFR type that its values cannot be written to, because the
-     * JFR type was created for another struct type with the same name and a different field type
+     * The union of the layouts of the types of all segments: the one the reader provides (see
+     * {@link JFRReader#getSchemaRegistry()}), else one built from the types as they are met.
      */
-    private final Map<StructType<?, ?>, Set<String>> incompatibleFieldsCache =
+    public SchemaRegistry getSchemaRegistry() {
+        if (schemaRegistry == null) {
+            schemaRegistry = reader.getSchemaRegistry();
+            if (schemaRegistry == null) {
+                schemaRegistry = new SchemaRegistry();
+            }
+        }
+        return schemaRegistry;
+    }
+
+    /**
+     * Use this union of the layouts instead of asking the reader, for readers that chain segments
+     * themselves (see {@link SchemaRegistry#scanFiles}). Call before the first event is read.
+     */
+    public void setSchemaRegistry(SchemaRegistry registry) {
+        if (recording != null) {
+            throw new IllegalStateException("events have been read already");
+        }
+        this.schemaRegistry = registry;
+    }
+
+    /** Values that could not be converted to the merged type of their field (set to null/zero) */
+    public List<SchemaRegistry.Conflict> getSchemaConflicts() {
+        return getSchemaRegistry().getConflicts();
+    }
+
+    /** Number of values that could not be converted to the merged type of their field */
+    public long getSchemaConflictCount() {
+        return getSchemaRegistry().getConflictCount();
+    }
+
+    /**
+     * How the value of one field of the merged layout is made from a segment's struct: from which
+     * field (current name or an old name), the converter of a migration, the table conversion into
+     * the merged kind, the default and whether a missing field is a conflict
+     */
+    private record FieldConversion(
+            @Nullable String source,
+            SchemaTransitions.Kind from,
+            SchemaTransitions.Kind to,
+            boolean needed,
+            java.util.function.@Nullable UnaryOperator<Object> converter,
+            @Nullable String defaultText,
+            boolean required) {}
+
+    /**
+     * Per struct type of the current segment: how the values of each field of the merged layout are
+     * made (see {@link SchemaTransitions} and {@link SchemaMigrations}); fields of the segment that
+     * the JFR type does not have (no schema pre-scan) are reported once
+     */
+    private final Map<StructType<?, ?>, Map<String, FieldConversion>> conversionsCache =
             new IdentityHashMap<>();
 
-    private Set<String> getIncompatibleFields(StructType<?, ?> structType, TypeImpl jmcType) {
-        var cached = incompatibleFieldsCache.get(structType);
+    private Map<String, FieldConversion> getConversions(
+            StructType<?, ?> structType, TypeImpl jmcType) {
+        var cached = conversionsCache.get(structType);
         if (cached != null) {
             return cached;
         }
-        Set<String> incompatible = new HashSet<>();
-        var owner = firstStructTypeOfRealType.get(jmcType);
-        if (owner != null
-                && owner != structType
-                && !STACK_FRAME_TYPE.equals(structType.getName())) {
-            Set<String> dropped = new TreeSet<>();
+        Map<String, FieldConversion> conversions = new HashMap<>();
+        var registry = getSchemaRegistry();
+        var migrations = registry.migrations();
+        String typeName = registry.canonicalType(structType.getName());
+        var layout = registry.layout(typeName);
+        var segmentStart = registry.currentSegmentStart();
+        if (layout != null && !STACK_FRAME_TYPE.equals(structType.getName())) {
             for (var field : structType.getFields()) {
-                dropped.add(field.name());
-            }
-            for (TypedFieldImpl jmcField : getJmcFields(jmcType)) {
-                String name = jmcField.getName();
-                dropped.remove(name);
-                var field =
-                        structType.getFields().stream()
-                                .filter(f -> f.name().equals(name))
-                                .findFirst()
-                                .orElse(null);
-                if (field == null
-                        || (name.equals("id")
-                                && BasicJFRWriter.EVENTS_WITH_TYPE_ID_FIELD.contains(
-                                        structType.getName()))) {
-                    continue;
-                }
-                if (!fitsJfrField(field, jmcField)) {
-                    incompatible.add(name);
-                    dropped.add(name);
+                String current = migrations.canonicalField(typeName, field.name());
+                if (jmcType.getField(current) == null
+                        && migrations.rule(
+                                        SchemaMigrations.Action.DROP,
+                                        typeName,
+                                        current,
+                                        segmentStart)
+                                == null) {
+                    registry.reportConflict(
+                            typeName,
+                            current,
+                            "field not in the first layout and no schema pre-scan");
                 }
             }
-            if (!dropped.isEmpty()) {
-                System.err.println(
-                        "Warning: the inputs contain differing definitions of type "
-                                + structType.getName()
-                                + ", dropping the values of field(s) "
-                                + String.join(", ", dropped)
-                                + " that do not fit the first definition");
+            for (var merged : layout.fields()) {
+                String name = merged.name();
+                // the field of the segment: the current name, or an old name of the field
+                String source = structType.hasField(name) ? name : null;
+                if (source == null) {
+                    for (String alias : migrations.aliases(typeName, name)) {
+                        if (structType.hasField(alias)) {
+                            source = alias;
+                            break;
+                        }
+                    }
+                }
+                var convert =
+                        migrations.rule(
+                                SchemaMigrations.Action.CONVERT, typeName, name, segmentStart);
+                var defaultRule =
+                        migrations.rule(
+                                SchemaMigrations.Action.DEFAULT, typeName, name, segmentStart);
+                var requiredRule =
+                        migrations.rule(
+                                SchemaMigrations.Action.REQUIRED, typeName, name, segmentStart);
+                SchemaTransitions.Kind from = merged.transitionKind();
+                if (source != null) {
+                    var own = registry.mergedField(typeName, structType.getField(source));
+                    from = convert != null ? convert.outputKind() : own.transitionKind();
+                }
+                var to = merged.transitionKind();
+                if (source != null
+                        && from.base() == SchemaTransitions.Base.STRUCT
+                        && to.base() == SchemaTransitions.Base.STRUCT
+                        && !registry.mergedField(typeName, structType.getField(source))
+                                .kind()
+                                .equals(merged.kind())) {
+                    to =
+                            new SchemaTransitions.Kind(
+                                    SchemaTransitions.Base.OTHER_STRUCT, to.array());
+                }
+                var conversion = SchemaTransitions.conversion(from, to);
+                java.util.function.UnaryOperator<Object> converter =
+                        convert == null ? null : SchemaMigrations.converter(convert.argument());
+                conversions.put(
+                        name,
+                        new FieldConversion(
+                                source,
+                                from,
+                                to,
+                                conversion != SchemaTransitions.Conversion.IDENTITY,
+                                converter,
+                                defaultRule == null ? null : defaultRule.argument(),
+                                requiredRule != null));
             }
         }
-        incompatibleFieldsCache.put(structType, incompatible);
-        return incompatible;
-    }
-
-    /** Would {@link #createType} create the JFR field for {@code field} like {@code jmcField} */
-    private boolean fitsJfrField(StructType.Field<?, ?, ?> field, TypedFieldImpl jmcField) {
-        BasicJFRWriter.ParsedFieldDescription parsed;
-        try {
-            parsed = BasicJFRWriter.parseFieldDescription(field.description());
-        } catch (RuntimeException e) {
-            return false;
-        }
-        if (parsed.isArray() != jmcField.isArray()) {
-            return false;
-        }
-        String typeName;
-        var builtin = getPredefinedTypeOfBuiltin(parsed.type());
-        var jdk = getPredefinedJDKType(field.name());
-        if (builtin != null) {
-            typeName = builtin.getTypeName();
-        } else if (jdk != null) {
-            typeName = jdk.getTypeName();
-        } else {
-            var innerType =
-                    parsed.isArray()
-                            ? ((ArrayType<?, ?>) field.type()).getValueType()
-                            : field.type();
-            typeName = innerType.getName();
-        }
-        return typeName.equals(jmcField.getType().getTypeName());
+        conversionsCache.put(structType, conversions);
+        return conversions;
     }
 
     private Type getRealType(CondensedType<?, ?> type, boolean isEvent) {
@@ -460,13 +553,13 @@ public class WritingJFRReader {
     }
 
     private record FieldPlanEntry(
-            StructType.Field<?, ?, ?> condensedField,
-            FieldCategory category,
-            UnitDivisor unitDivisor,
-            boolean isTimespanArray) {}
+            FieldCategory category, UnitDivisor unitDivisor, boolean isTimespanArray) {}
 
-    private final IdentityHashMap<CondensedType<?, ?>, Map<String, FieldPlanEntry>> fieldPlanCache =
-            new IdentityHashMap<>();
+    /**
+     * Per type name: the timestamp/timespan plan of its fields, from the merged layout, so the
+     * units are the ones of the newest segment
+     */
+    private final Map<String, Map<String, FieldPlanEntry>> fieldPlanCache = new HashMap<>();
 
     /** Pre-computed JMC field info per type to bypass TypedValueBuilderImpl */
     private final IdentityHashMap<Type, List<TypedFieldImpl>> jmcFieldsCache =
@@ -488,9 +581,43 @@ public class WritingJFRReader {
      */
     private static TypedValue nullValue(TypedFieldImpl field) {
         var type = field.getType();
-        if (field.isArray() || !type.isBuiltin()) {
+        if (field.isArray()) {
             return type.nullValue();
         }
+        return type.isBuiltin() ? defaultValue(type) : nullStructValue(type, 0);
+    }
+
+    /** The value of an array element that could not be converted */
+    private static TypedValue nullElementValue(TypedFieldImpl field) {
+        var type = field.getType();
+        return type.isBuiltin() ? defaultValue(type) : nullStructValue(type, 0);
+    }
+
+    /**
+     * The null of a struct type. A struct that is written inline (not in the constant pool) has no
+     * null: it is the struct of its fields' defaults.
+     */
+    private static TypedValue nullStructValue(TypeImpl type, int depth) {
+        if (type.hasConstantPool() || depth > 4) {
+            return type.nullValue();
+        }
+        Map<String, TypedFieldValueImpl> values = new HashMap<>();
+        for (TypedFieldImpl f : type.getFields()) {
+            TypedValueImpl value;
+            if (f.isArray()) {
+                values.put(f.getName(), new TypedFieldValueImpl(f, EMPTY_TYPED_VALUE_ARRAY));
+                continue;
+            }
+            var t = f.getType();
+            value =
+                    (TypedValueImpl)
+                            (t.isBuiltin() ? defaultValue(t) : nullStructValue(t, depth + 1));
+            values.put(f.getName(), new TypedFieldValueImpl(f, value));
+        }
+        return type.asValue(values);
+    }
+
+    private static TypedValue defaultValue(TypeImpl type) {
         return switch (type.getTypeName()) {
             case "boolean" -> type.asValue(false);
             case "byte" -> type.asValue((byte) 0);
@@ -502,6 +629,23 @@ public class WritingJFRReader {
             case "double" -> type.asValue(0d);
             default -> type.nullValue();
         };
+    }
+
+    /** A value that cannot be converted to the merged field type is set to null/zero */
+    private void reportConflict(StructType<?, ?> structType, String fieldName, Object value) {
+        String from =
+                value instanceof ReadStruct struct
+                        ? struct.getType().getName()
+                        : value instanceof ReadList<?> ? "array" : value.getClass().getSimpleName();
+        var jmcType = realTypeMap.get(structType);
+        String to = "?";
+        if (jmcType instanceof TypeImpl impl) {
+            var f = impl.getField(fieldName);
+            if (f != null) {
+                to = f.getType().getTypeName() + (f.isArray() ? "[]" : "");
+            }
+        }
+        getSchemaRegistry().reportConflict(structType.getName(), fieldName, from + " -> " + to);
     }
 
     private List<TypedFieldImpl> getJmcFields(Type type) {
@@ -538,27 +682,30 @@ public class WritingJFRReader {
     }
 
     private FieldPlanEntry getFieldPlan(StructType<?, ?> structType, String fieldName) {
-        Map<String, FieldPlanEntry> plan = fieldPlanCache.get(structType);
+        Map<String, FieldPlanEntry> plan = fieldPlanCache.get(jfrTypeName(structType));
         if (plan == null) {
             plan = new HashMap<>();
-            for (var f : structType.getFields()) {
-                String typeName = f.getTypeName();
-                FieldCategory cat;
-                UnitDivisor unit = UnitDivisor.NANOS;
-                boolean isTimespanArr = false;
-                if (typeName.equals("timestamp")) {
-                    cat = FieldCategory.TIMESTAMP;
-                    unit = computeTimestampUnit(getCachedParsedDescription(f.description()));
-                } else if (typeName.equals("timespan")) {
-                    cat = FieldCategory.TIMESPAN;
-                    unit = computeTimespanUnit(getCachedParsedDescription(f.description()));
-                    isTimespanArr = f.type() instanceof ArrayType;
-                } else {
-                    cat = FieldCategory.NORMAL;
+            var layout = getSchemaRegistry().layout(structType.getName());
+            if (layout != null) {
+                for (var f : layout.fields()) {
+                    String typeName = f.type().getName();
+                    FieldCategory cat;
+                    UnitDivisor unit = UnitDivisor.NANOS;
+                    boolean isTimespanArr = false;
+                    if (typeName.equals("timestamp")) {
+                        cat = FieldCategory.TIMESTAMP;
+                        unit = computeTimestampUnit(getCachedParsedDescription(f.description()));
+                    } else if (typeName.equals("timespan")) {
+                        cat = FieldCategory.TIMESPAN;
+                        unit = computeTimespanUnit(getCachedParsedDescription(f.description()));
+                        isTimespanArr = f.type() instanceof ArrayType;
+                    } else {
+                        cat = FieldCategory.NORMAL;
+                    }
+                    plan.put(f.name(), new FieldPlanEntry(cat, unit, isTimespanArr));
                 }
-                plan.put(f.name(), new FieldPlanEntry(f, cat, unit, isTimespanArr));
             }
-            fieldPlanCache.put(structType, plan);
+            fieldPlanCache.put(jfrTypeName(structType), plan);
         }
         return plan.get(fieldName);
     }
@@ -747,21 +894,14 @@ public class WritingJFRReader {
                     new StackFrameField("bytecodeIndex", Builtin.INT),
                     new StackFrameField("type", Builtin.STRING));
 
-    private void addStackFrameFields(TypeStructureBuilder builder, StructType<?, ?> structType) {
-        Map<String, ?> cjfrFields =
-                structType.getFields().stream()
-                        .collect(java.util.stream.Collectors.toMap(f -> f.name(), f -> f));
-
+    private void addStackFrameFields(TypeStructureBuilder builder, SchemaRegistry.Layout layout) {
         for (var sfField : STACK_FRAME_FIELD_ORDER) {
             String fieldName = sfField.name();
             Builtin paddingType = sfField.paddingType();
-            if (cjfrFields.containsKey(fieldName)) {
+            var field = layout.field(fieldName);
+            if (field != null) {
                 // Field present in CJFR — emit using normal CJFR metadata
-                var field =
-                        (me.bechberger.condensed.types.StructType.Field<?, ?, ?>)
-                                cjfrFields.get(fieldName);
-                var parsed = BasicJFRWriter.parseFieldDescription(field.description());
-                var innerType = field.type();
+                var parsed = getCachedParsedDescription(field.description());
                 Consumer<TypedFieldBuilder> fieldBuilderConsumer =
                         (TypedFieldBuilder b) -> {
                             for (var ann : parsed.annotations()) {
@@ -775,11 +915,12 @@ public class WritingJFRReader {
                                 }
                             }
                         };
-                var builtin = getPredefinedTypeOfBuiltin(parsed.type());
+                var builtin = getPredefinedTypeOfBuiltin(field.kind());
                 if (builtin != null) {
                     builder.addField(fieldName, builtin, fieldBuilderConsumer);
                 } else {
                     var jdk = getPredefinedJDKType(fieldName);
+                    var innerType = field.structType();
                     if (jdk != null) {
                         builder.addField(fieldName, jdk, fieldBuilderConsumer);
                     } else if (realTypeMap.containsKey(innerType)) {
@@ -851,6 +992,7 @@ public class WritingJFRReader {
         Consumer<TypeStructureBuilder> builderConsumer =
                 builder -> {
                     if (type instanceof StructType<?, ?> structType) {
+                        var layout = getSchemaRegistry().layout(structType.getName());
                         // Re-attach the type's own @Label/@Description from the condensed
                         // type description (a ["label","description",[annotations]] JSON array
                         // written by BasicJFRWriter.getTypeDescription). For event types this
@@ -858,32 +1000,29 @@ public class WritingJFRReader {
                         // label slot is null (the JFR public API gives no access to a referenced
                         // type's own annotations from a ValueDescriptor field reference), so
                         // addEventTypeAnnotations skips the addAnnotation call harmlessly.
-                        addEventTypeAnnotations(builder, structType.getDescription());
+                        // The layout is the union of the layouts of all segments, with the
+                        // annotations of the newest one.
+                        addEventTypeAnnotations(builder, layout.description());
                         if (STACK_FRAME_TYPE.equals(structType.getName())) {
                             // Workaround for JMC Bug 1 (see JMC_FIX.md): emit all 4 fields in
                             // canonical order so StackFrame2Reader doesn't desync.
-                            addStackFrameFields(builder, structType);
+                            addStackFrameFields(builder, layout);
                             return;
                         }
                         boolean isActiveSettingEvent =
                                 BasicJFRWriter.EVENTS_WITH_TYPE_ID_FIELD.contains(
                                         structType.getName());
-                        for (var field : structType.getFields()) {
+                        for (var field : layout.fields()) {
                             // Workaround for JMC Bug 2: id was stored as a String (event type
                             // name) at condense time; emit it as a long in the inflated schema so
                             // JMC's TypeIdentifierReader reads it correctly.
-                            if (isActiveSettingEvent
-                                    && field.name().equals("id")
-                                    && field.type() instanceof StringType) {
+                            if (isActiveSettingEvent && field.name().equals("id")) {
                                 builder.addField("id", Builtin.LONG);
                                 continue;
                             }
-                            var parsed = BasicJFRWriter.parseFieldDescription(field.description());
-                            var isArray = parsed.isArray();
-                            var innerType =
-                                    isArray
-                                            ? ((ArrayType<?, ?>) field.type()).getValueType()
-                                            : field.type();
+                            var parsed = getCachedParsedDescription(field.description());
+                            var isArray = field.array();
+                            var innerType = field.structType();
                             Consumer<TypedFieldBuilder> fieldBuilderConsumer =
                                     (TypedFieldBuilder b) -> {
                                         if (isArray) {
@@ -902,7 +1041,7 @@ public class WritingJFRReader {
                                             }
                                         }
                                     };
-                            var builtin = getPredefinedTypeOfBuiltin(parsed.type());
+                            var builtin = getPredefinedTypeOfBuiltin(field.kind());
                             if (builtin != null) {
                                 builder.addField(field.name(), builtin, fieldBuilderConsumer);
                             } else {
@@ -929,10 +1068,20 @@ public class WritingJFRReader {
                                 ("jdk.ExecutionSample".equals(structType.getName())
                                                 || "jdk.NativeMethodSample"
                                                         .equals(structType.getName()))
-                                        && structType.getFields().stream()
-                                                .noneMatch(f -> "state".equals(f.name()));
+                                        && layout.field("state") == null;
                         if (needsStateField) {
                             builder.addField("state", Builtin.STRING);
+                        }
+                        // The JDK parser reads a constant pool type with exactly one field as
+                        // that field ("simple type"): a struct that was flattened to a string on
+                        // condensing (java.lang.Class {name: Symbol} with only a name) would be
+                        // read as a string pool and the file is rejected. A second, constant
+                        // field keeps it a struct.
+                        if (!isEvent
+                                && putJFRTypeIntoConstantPool(type)
+                                && layout.fields().size() + (needsStateField ? 1 : 0) == 1
+                                && !STACK_FRAME_TYPE.equals(structType.getName())) {
+                            builder.addField("padding", Builtin.BYTE);
                         }
                         return;
                     }
@@ -940,11 +1089,12 @@ public class WritingJFRReader {
                 };
         var result =
                 isEvent
-                        ? recording.registerType(type.getName(), "jdk.jfr.Event", builderConsumer)
+                        ? recording.registerType(
+                                jfrTypeName(type), "jdk.jfr.Event", builderConsumer)
                         : recording
                                 .getTypes()
                                 .getOrAdd(
-                                        type.getName(),
+                                        jfrTypeName(type),
                                         putJFRTypeIntoConstantPool(type),
                                         builderConsumer);
         return result;
@@ -989,13 +1139,14 @@ public class WritingJFRReader {
      * are not written to CJFR), by registering a minimal stub event type to obtain a stable class
      * ID.
      */
-    private long resolveInflatedEventTypeId(String eventTypeName) {
+    private long resolveInflatedEventTypeId(String storedName) {
+        String eventTypeName = getSchemaRegistry().canonicalType(storedName);
         Long cached = inflatedEventTypeIdByName.get(eventTypeName);
         if (cached != null) {
             return cached;
         }
         // Type not yet registered — try to find it in the CJFR type collection and register it
-        var cjfrType = reader.getInputStream().getTypeCollection().getTypeOrNull(eventTypeName);
+        var cjfrType = reader.getInputStream().getTypeCollection().getTypeOrNull(storedName);
         if (cjfrType != null) {
             getPredefType(cjfrType, true); // registers and populates inflatedEventTypeIdByName
             Long registered = inflatedEventTypeIdByName.get(eventTypeName);
@@ -1070,11 +1221,62 @@ public class WritingJFRReader {
         // by constructing TypedValueImpl directly from a field value map.
         TypeImpl jmcType = (TypeImpl) getRealType(structType, isEvent);
         List<TypedFieldImpl> jmcFields = getJmcFields(jmcType);
-        Set<String> incompatibleFields = getIncompatibleFields(structType, jmcType);
+        Map<String, FieldConversion> conversions = getConversions(structType, jmcType);
         Map<String, TypedFieldValueImpl> fieldValues = new HashMap<>(jmcFields.size() * 4 / 3 + 1);
         for (TypedFieldImpl field : jmcFields) {
             String fieldName = field.getName();
-            Object value = incompatibleFields.contains(fieldName) ? null : struct.get(fieldName);
+            var fieldConversion = conversions.get(fieldName);
+            Object value;
+            if (fieldConversion == null) {
+                value = struct.get(fieldName);
+            } else {
+                value =
+                        fieldConversion.source() == null
+                                ? null
+                                : struct.get(fieldConversion.source());
+                if (fieldConversion.source() == null) {
+                    // the segment does not have the field
+                    if (fieldConversion.defaultText() != null) {
+                        var parsed =
+                                SchemaTransitions.convert(
+                                        SchemaTransitions.Kind.of(SchemaTransitions.Base.STRING),
+                                        fieldConversion.to(),
+                                        fieldConversion.defaultText());
+                        if (parsed == SchemaTransitions.CONFLICT) {
+                            reportConflict(structType, fieldName, fieldConversion.defaultText());
+                        } else {
+                            value = parsed;
+                        }
+                    } else if (fieldConversion.required()) {
+                        getSchemaRegistry()
+                                .reportConflict(
+                                        getSchemaRegistry().canonicalType(structType.getName()),
+                                        fieldName,
+                                        "required field missing in a segment");
+                    }
+                } else if (value != null) {
+                    if (fieldConversion.converter() != null) {
+                        var converted = fieldConversion.converter().apply(value);
+                        if (converted == SchemaTransitions.CONFLICT) {
+                            reportConflict(structType, fieldName, value);
+                            value = null;
+                        } else {
+                            value = converted;
+                        }
+                    }
+                    if (value != null && fieldConversion.needed()) {
+                        var converted =
+                                SchemaTransitions.convert(
+                                        fieldConversion.from(), fieldConversion.to(), value);
+                        if (converted == SchemaTransitions.CONFLICT) {
+                            reportConflict(structType, fieldName, value);
+                            value = null;
+                        } else {
+                            value = converted;
+                        }
+                    }
+                }
+            }
             // Workaround for JMC Bug 2 (see JMC_FIX.md): id field was stored as event type name
             // (String) at condense time; remap to the inflated class ID (long) here.
             if (fieldName.equals("id")
@@ -1112,13 +1314,11 @@ public class WritingJFRReader {
                 continue;
             }
             FieldPlanEntry plan = getFieldPlan(structType, fieldName);
-            if (value instanceof ReadList<?> readList) {
+            if (value instanceof List<?> readList) {
                 if (!field.isArray()) {
-                    throw new IllegalArgumentException(
-                            "Expected non-array, got: "
-                                    + readList.size()
-                                    + " elements for field "
-                                    + fieldName);
+                    reportConflict(structType, fieldName, value);
+                    fieldValues.put(fieldName, getNullFieldValue(field));
+                    continue;
                 }
                 if (readList.isEmpty()) {
                     fieldValues.put(
@@ -1136,17 +1336,24 @@ public class WritingJFRReader {
                         var prim = getTypedPrimitiveValue(field, element);
                         if (prim != null) {
                             arr[i++] = (TypedValueImpl) prim;
-                        } else {
+                        } else if (element instanceof ReadStruct elementStruct
+                                && !field.getType().isBuiltin()) {
                             arr[i++] =
-                                    (TypedValueImpl)
-                                            toTypedValue((ReadStruct) element, false, curVisited);
+                                    (TypedValueImpl) toTypedValue(elementStruct, false, curVisited);
+                        } else {
+                            if (element != null) {
+                                reportConflict(structType, fieldName, element);
+                            }
+                            arr[i++] = (TypedValueImpl) nullElementValue(field);
                         }
                     }
                     fieldValues.put(fieldName, new TypedFieldValueImpl(field, arr));
                 }
             } else {
                 if (field.isArray()) {
-                    throw new IllegalArgumentException("Expected array, got: " + value);
+                    reportConflict(structType, fieldName, value);
+                    fieldValues.put(fieldName, getNullFieldValue(field));
+                    continue;
                 }
                 if (plan != null) {
                     FieldCategory cat = plan.category();
@@ -1185,13 +1392,16 @@ public class WritingJFRReader {
                 if (prim != null) {
                     fieldValues.put(
                             fieldName, new TypedFieldValueImpl(field, (TypedValueImpl) prim));
-                } else {
+                } else if (value instanceof ReadStruct valueStruct
+                        && !field.getType().isBuiltin()) {
                     fieldValues.put(
                             fieldName,
                             new TypedFieldValueImpl(
                                     field,
-                                    (TypedValueImpl)
-                                            toTypedValue((ReadStruct) value, false, curVisited)));
+                                    (TypedValueImpl) toTypedValue(valueStruct, false, curVisited)));
+                } else {
+                    reportConflict(structType, fieldName, value);
+                    fieldValues.put(fieldName, getNullFieldValue(field));
                 }
             }
         }
@@ -1233,6 +1443,7 @@ public class WritingJFRReader {
             if (recording == null) {
                 initRecording();
             }
+            registerEventTypesWithoutEvents();
             // Flush deferred jdk.ActiveSetting/jdk.RecordingSetting events now that all event
             // types are registered and inflatedEventTypeIdByName is fully populated.
             for (ReadStruct deferred : deferredActiveSettingEvents) {
@@ -1244,6 +1455,39 @@ public class WritingJFRReader {
             outputStream.close();
         } catch (IOException e) {
             throw new RuntimeException(e);
+        }
+    }
+
+    /**
+     * The metadata of the event types of the recording that have no events: the condensed stream
+     * has their struct types, the JFR gets their metadata too (an enabled event without occurrences
+     * is part of the recording)
+     */
+    private void registerEventTypesWithoutEvents() {
+        Map<String, StructType<?, ?>> candidates = new LinkedHashMap<>();
+        var registry = getSchemaRegistry();
+        for (String name : registry.typeNames()) {
+            var layout = registry.layout(name);
+            if (layout != null && BasicJFRWriter.isEventDescription(layout.description())) {
+                candidates.put(name, layout.newest());
+            }
+        }
+        if (reader.getInputStream() != null) {
+            for (var type : reader.getInputStream().getTypeCollection().getTypes()) {
+                if (type instanceof StructType<?, ?> struct
+                        && struct.getName() != null
+                        && BasicJFRWriter.isEventDescription(struct.getDescription())) {
+                    candidates.putIfAbsent(jfrTypeName(struct), struct);
+                }
+            }
+        }
+        for (var entry : candidates.entrySet()) {
+            // the combined types are the stored form of events, not event types of the recording
+            if (inflatedEventTypeIdByName.containsKey(entry.getKey())
+                    || entry.getKey().contains(".combined.")) {
+                continue;
+            }
+            getPredefType(entry.getValue(), true);
         }
     }
 
@@ -1271,7 +1515,7 @@ public class WritingJFRReader {
      * starts before the last instant event can end after it (e.g. a safepoint during the final
      * dump), and the CJFR universe only tracks start timestamps.
      */
-    private void trackEventEnd(ReadStruct event) {
+    void trackEventEnd(ReadStruct event) {
         Instant start;
         try {
             start = event.getInstant("startTime");
@@ -1376,7 +1620,16 @@ public class WritingJFRReader {
                 Files.createDirectories(parent);
             }
             Files.move(path, output, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
+            // the inflated temporary file is of no use if it cannot be moved
+            try {
+                Files.deleteIfExists(path);
+            } catch (IOException suppressed) {
+                e.addSuppressed(suppressed);
+            }
+            if (e instanceof RuntimeException re) {
+                throw re;
+            }
             throw new RuntimeException(e);
         }
     }

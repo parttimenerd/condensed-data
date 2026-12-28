@@ -74,7 +74,7 @@ public class BasicJFRRoundTripTest {
             assertNotNull(readEvent);
             assertEquals("TestEvent", readEvent.getType().getName());
             assertEquals(
-                    "[\"Label\",\"Description\",[[\"jdk.jfr.Name\",[\"TestEvent\"]],[\"jdk.jfr.Label\",[\"Label\"]],[\"jdk.jfr.Description\",[\"Description\"]]]]",
+                    "[\"Label\",\"Description\",[[\"jdk.jfr.Name\",[\"TestEvent\"]],[\"jdk.jfr.Label\",[\"Label\"]],[\"jdk.jfr.Description\",[\"Description\"]]],\"event\"]",
                     readEvent.getType().getDescription());
             assertEquals(ttps, basicJFRReader.getConfiguration().timeStampTicksPerSecond());
             assertEquals(
@@ -570,9 +570,16 @@ public class BasicJFRRoundTripTest {
                     for (var entry : map) {
                         var age = (long) entry.get("key");
                         // lossless (ns timestamps): struct {size, startDelta}; else the bare size
+                        // (a list of them: every observation of the age is kept)
                         var value = entry.get("value");
                         var size =
-                                value instanceof ReadStruct s ? (long) s.get("size") : (long) value;
+                                value instanceof ReadList<?> observations
+                                        ? observations.stream()
+                                                .mapToLong(o -> (long) ((ReadStruct) o).get("size"))
+                                                .sum()
+                                        : value instanceof ReadStruct s
+                                                ? (long) s.get("size")
+                                                : (long) value;
                         assertEquals(
                                 expectedAgeToSize.get(age),
                                 size,

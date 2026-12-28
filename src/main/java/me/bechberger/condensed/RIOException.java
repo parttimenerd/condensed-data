@@ -73,6 +73,19 @@ public class RIOException extends RuntimeException {
         }
     }
 
+    /** The file was written in a format older than this build reads. */
+    public static class UnsupportedOldFormatVersionException extends RIOException {
+        public UnsupportedOldFormatVersionException(int found, int min) {
+            super(
+                    "Unsupported old condensed-data format version "
+                            + found
+                            + " (this build reads version "
+                            + min
+                            + " and newer). The file was written by an older tool and cannot be"
+                            + " read: re-condense the original recording.");
+        }
+    }
+
     /** The start header names a compression algorithm this build does not know. */
     public static class UnknownCompressionException extends RIOException {
         public UnknownCompressionException(String name, Throwable cause) {

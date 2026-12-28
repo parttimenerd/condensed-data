@@ -105,7 +105,15 @@ public class ArrayType<V, R> extends CondensedType<List<V>, List<R>> {
         switch (embedding) {
             case INLINE, NULLABLE_INLINE -> {
                 List<R> list = new ArrayList<>(capacity);
+                long startPosition = in.getPosition();
                 for (int i = 0; i < size; i++) {
+                    if (i == CondensedInputStream.MAX_UNCHECKED_ALLOCATION
+                            && in.getPosition() == startPosition) {
+                        // elements that occupy no bytes (empty structs): a corrupt count would
+                        // allocate until the heap is exhausted
+                        throw new me.bechberger.condensed.RIOException(
+                                "Corrupt array: " + size + " elements that occupy no bytes");
+                    }
                     list.add(getValueType().readFrom(in, this, embedding));
                 }
                 return new ReadList<>(this, list);

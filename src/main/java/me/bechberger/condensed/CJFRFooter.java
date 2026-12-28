@@ -318,7 +318,7 @@ public record CJFRFooter(
         long durationMicros = readSignedVarint(in);
         long mainStreamCrc32 = readSignedLong8(in);
 
-        int n = (int) readUnsignedVarint(in);
+        int n = readCount(in);
         Map<String, Long> eventCounts = new LinkedHashMap<>(n * 2);
         for (int i = 0; i < n; i++) {
             eventCounts.put(readString(in), readUnsignedVarint(in));
@@ -349,7 +349,7 @@ public record CJFRFooter(
     }
 
     private static Map<String, String> readEventTypeLabels(DataInputStream in) throws IOException {
-        int count = (int) readUnsignedVarint(in);
+        int count = readCount(in);
         Map<String, String> labels = new LinkedHashMap<>(count * 2);
         for (int i = 0; i < count; i++) {
             String name = readString(in);
@@ -359,7 +359,7 @@ public record CJFRFooter(
     }
 
     private static Map<String, Long> readEventTypeJfrIds(DataInputStream in) throws IOException {
-        int count = (int) readUnsignedVarint(in);
+        int count = readCount(in);
         Map<String, Long> ids = new LinkedHashMap<>(count * 2);
         for (int i = 0; i < count; i++) {
             String name = readString(in);
@@ -370,11 +370,11 @@ public record CJFRFooter(
 
     private static Map<String, List<PrecomputedCell>> readPrecomputedViews(DataInputStream in)
             throws IOException {
-        int viewCount = (int) readUnsignedVarint(in);
+        int viewCount = readCount(in);
         Map<String, List<PrecomputedCell>> views = new LinkedHashMap<>(viewCount * 2);
         for (int i = 0; i < viewCount; i++) {
             String name = readString(in);
-            int cellCount = (int) readUnsignedVarint(in);
+            int cellCount = readCount(in);
             List<PrecomputedCell> cells = new ArrayList<>(cellCount);
             for (int j = 0; j < cellCount; j++) {
                 int kindOrdinal = (int) readUnsignedVarint(in);
@@ -397,7 +397,7 @@ public record CJFRFooter(
         long medianGcMicros = readSignedVarint(in);
         long p95GcMicros = readSignedVarint(in);
         long maxGcPhasePauseMicros = readSignedVarint(in);
-        int causeCount = (int) readUnsignedVarint(in);
+        int causeCount = readCount(in);
         Map<String, Long> causeCounts = new LinkedHashMap<>(causeCount * 2);
         for (int i = 0; i < causeCount; i++) {
             causeCounts.put(readString(in), readUnsignedVarint(in));
@@ -410,7 +410,7 @@ public record CJFRFooter(
         long totalGcCpuUser = readSignedLong8(in);
         long totalGcCpuSystem = readSignedLong8(in);
         long bucketSeconds = readUnsignedVarint(in);
-        int numBuckets = (int) readUnsignedVarint(in);
+        int numBuckets = readCount(in);
         GcStats.GcBucket[] buckets = new GcStats.GcBucket[numBuckets];
         for (int i = 0; i < numBuckets; i++) {
             long bc = readUnsignedVarint(in);
@@ -442,7 +442,7 @@ public record CJFRFooter(
 
     private static CpuStats readCpuStats(DataInputStream in) throws IOException {
         long bucketSeconds = readUnsignedVarint(in);
-        int n = (int) readUnsignedVarint(in);
+        int n = readCount(in);
         float[] jvmUser = new float[n];
         float[] jvmSystem = new float[n];
         float[] machineTotal = new float[n];
@@ -458,10 +458,10 @@ public record CJFRFooter(
         long totalAlloc = readSignedLong8(in);
         long totalPromo = readSignedLong8(in);
         long bucketSeconds = readUnsignedVarint(in);
-        int na = (int) readUnsignedVarint(in);
+        int na = readCount(in);
         long[] allocPerBucket = new long[na];
         for (int i = 0; i < na; i++) allocPerBucket[i] = readSignedLong8(in);
-        int np = (int) readUnsignedVarint(in);
+        int np = readCount(in);
         long[] promoPerBucket = new long[np];
         for (int i = 0; i < np; i++) promoPerBucket[i] = readSignedLong8(in);
         return new AllocStats(
@@ -575,6 +575,18 @@ public record CJFRFooter(
             result |= ((long) (in.readByte() & 0xFF)) << (i * 8);
         }
         return result;
+    }
+
+    /**
+     * Reads an element count: every element takes at least a byte, so a count above the bytes left
+     * is corrupt (and must not allocate)
+     */
+    private static int readCount(DataInputStream in) throws IOException {
+        long count = readUnsignedVarint(in);
+        if (count < 0 || count > in.available()) {
+            throw new IOException("Invalid element count " + count);
+        }
+        return (int) count;
     }
 
     private static String readString(DataInputStream in) throws IOException {

@@ -194,11 +194,41 @@ public class BasicJFRReader implements JFRReader {
         var event = readNextEventImpl();
         if (event != null) {
             eventsRead++;
+            trackEventStart(event);
         }
         return event;
     }
 
+    /** The latest start time of an event read so far, epoch nanos, -1 if none */
+    private long maxEventStartNanos = -1;
+
+    private void trackEventStart(ReadStruct event) {
+        try {
+            if (event.get("startTime") instanceof Instant start && !start.equals(Instant.MIN)) {
+                maxEventStartNanos =
+                        Math.max(
+                                maxEventStartNanos,
+                                start.getEpochSecond() * 1_000_000_000L + start.getNano());
+            }
+        } catch (RuntimeException ignored) {
+            // an event without a usable start time does not move the end
+        }
+    }
+
+    /** Set by {@link #readNextEventStep()} when it consumed a message without an event to return */
+    private boolean readAgain;
+
+    /** Iterative, so that any number of empty or skipped combined events keep the stack flat */
     private @Nullable ReadStruct readNextEventImpl() {
+        ReadStruct event;
+        do {
+            readAgain = false;
+            event = readNextEventStep();
+        } while (readAgain);
+        return event;
+    }
+
+    private @Nullable ReadStruct readNextEventStep() {
         try {
             ReadInstance<?, ?> msg = alreadReadNextInstance;
             if (alreadReadNextInstance == null) {
@@ -245,14 +275,16 @@ public class BasicJFRReader implements JFRReader {
                     if (outputTypes != null
                             && outputTypes.stream()
                                     .noneMatch(reconstituteOnlyEventTypes::contains)) {
-                        return readNextEventImpl();
+                        readAgain = true;
+                        return null;
                     }
                 }
                 combinedEventCount.put(
                         event.getType().getName(),
                         combinedEventCount.getOrDefault(event.getType().getName(), 0) + 1);
                 eventsToEmit.addAll(reconstitutor.reconstitute(getInputStream(), event));
-                return readNextEventImpl(); // comes in handy when the combined events
+                readAgain = true; // the expansion is queued, read it (possibly empty)
+                return null;
             }
             return event;
         } catch (RIOException.UnexpectedEOFException e) {
@@ -351,9 +383,15 @@ public class BasicJFRReader implements JFRReader {
         return Instant.ofEpochSecond(0, getUniverse().getStartTimeNanos());
     }
 
+    /**
+     * The start of the latest event read (the end of the recording as far as read): not the last
+     * timestamp-valued field of any kind, an application timestamp in the year 2200 is not the end
+     * of the recording
+     */
     @Override
     public Instant getEndTime() {
-        return Instant.ofEpochSecond(0, getUniverse().getLastStartTimeNanos());
+        return Instant.ofEpochSecond(
+                0, Math.max(maxEventStartNanos, getUniverse().getStartTimeNanos()));
     }
 
     @Override

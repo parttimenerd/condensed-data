@@ -54,6 +54,11 @@ public class IntType extends CondensedType<Long, Long> {
         if (signed) {
             out.writeSignedLong(value, width, overflowMode);
         } else {
+            if (value < 0 && width < 8 && value >= -(1L << (width * 8 - 1))) {
+                // an @Unsigned byte or short is a Java byte or short: its maximum is the negative
+                // two's complement value of the same width, which is the unsigned value stored
+                value &= (1L << (width * 8)) - 1;
+            }
             out.writeUnsignedLong(value, width, overflowMode);
         }
     }
@@ -111,6 +116,12 @@ public class IntType extends CondensedType<Long, Long> {
                 public IntType readInnerTypeSpecification(
                         CondensedInputStream in, int id, String name, String description) {
                     int width = (int) in.readUnsignedLong(1);
+                    if (width < 1 || width > 8) {
+                        throw new me.bechberger.condensed.RIOException(
+                                "Invalid integer width in type specification: "
+                                        + width
+                                        + " bytes (must be 1 to 8 bytes)");
+                    }
                     boolean[] flags = in.readFlags();
                     return (IntType)
                             in.getTypeCollection()

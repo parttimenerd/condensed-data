@@ -27,25 +27,42 @@ import org.jetbrains.annotations.Nullable;
  */
 public class CombiningJFRReader implements JFRReader, AutoCloseable {
 
-    private record ReaderAndReadEvents(
-            BasicJFRReader reader,
+    /**
+     * What is known about one input file without keeping it open: opened when it is its turn,
+     * closed as soon as it is exhausted (so combining many segments holds one at a time).
+     */
+    private record Source(
+            String name,
+            @Nullable Path cjfr,
+            @Nullable Path jfr,
+            long startNanos,
+            long gmtOffsetMillis,
+            long endNanos,
             StartMessage startMessage,
-            List<ReadStruct> alreadyReadEvents,
-            byte @Nullable [] condensedBytes) {
-        ReaderAndReadEvents(
-                BasicJFRReader reader,
-                StartMessage startMessage,
-                List<ReadStruct> alreadyReadEvents) {
-            this(reader, startMessage, alreadyReadEvents, null);
-        }
-    }
+            String key,
+            Set<String> typeNames) {}
 
-    private final List<ReaderAndReadEvents> readers;
+    /** How the readers of the inputs are set up */
+    private record ReaderConfig(
+            boolean reconstitute,
+            boolean skipRecursiveCompletion,
+            Statistic statistics,
+            @Nullable Set<String> onlyEventTypes) {}
+
+    /** An opened input */
+    private record Open(BasicJFRReader reader, byte @Nullable [] condensedBytes) {}
+
+    private final List<Source> sources;
+    private final ReaderConfig config;
     private final EventFilterInstance filter;
     private final StartMessage startMessage;
-    private int currentReaderIndex = 0;
-    private ReaderAndReadEvents currentReader;
-    private int currentEventIndex = 0;
+    private int currentSourceIndex = 0;
+    private @Nullable BasicJFRReader currentReader;
+    private @Nullable CondensedInputStream lastStream;
+    private long maxEndNanos;
+    private final Set<String> knownTypeNames = new HashSet<>();
+    private final List<me.bechberger.condensed.CJFRFooter> inMemoryFooters = new ArrayList<>();
+    private @Nullable SchemaRegistry schemaRegistry;
     private final List<TruncatedInput> truncatedInputs = new ArrayList<>();
     private @Nullable java.util.function.Consumer<TruncatedInput> truncationListener =
             THREAD_DEFAULT_LISTENER.get();
@@ -114,8 +131,7 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
         return this;
     }
 
-    private void checkTruncation(ReaderAndReadEvents r) {
-        var reader = r.reader();
+    private void checkTruncation(BasicJFRReader reader) {
         if (!reader.isTruncated()) {
             return;
         }
@@ -137,13 +153,19 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
     }
 
     private CombiningJFRReader(
-            List<ReaderAndReadEvents> orderedReaders, EventFilterInstance filter) {
-        this.readers = orderedReaders;
+            List<Source> orderedSources, ReaderConfig config, EventFilterInstance filter) {
+        this.sources = orderedSources;
+        this.config = config;
         this.filter = filter;
-        if (orderedReaders.isEmpty()) {
+        if (orderedSources.isEmpty()) {
             throw new IllegalArgumentException("No cjfr files given");
         }
-        this.startMessage = createCombinedStartMessage(orderedReaders);
+        this.startMessage = createCombinedStartMessage(orderedSources);
+        this.maxEndNanos = orderedSources.get(0).startNanos();
+        for (var source : orderedSources) {
+            maxEndNanos = Math.max(maxEndNanos, source.endNanos());
+            knownTypeNames.addAll(source.typeNames());
+        }
     }
 
     public static CombiningJFRReader fromPaths(List<Path> paths) {
@@ -300,20 +322,13 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
             boolean skipRecursiveCompletion,
             Statistic statistics,
             @Nullable Set<String> onlyEventTypes) {
-        return new CombiningJFRReader(
-                orderedUniqueReaders(
-                        paths.stream()
-                                .flatMap(
-                                        p ->
-                                                readersForPath(
-                                                        p,
-                                                        reconstitute,
-                                                        skipRecursiveCompletion,
-                                                        statistics,
-                                                        onlyEventTypes)
-                                                        .stream())
-                                .toList()),
-                filter);
+        var config =
+                new ReaderConfig(reconstitute, skipRecursiveCompletion, statistics, onlyEventTypes);
+        var found = new ArrayList<Source>();
+        for (Path path : paths) {
+            sourcesForPath(path, config, found);
+        }
+        return new CombiningJFRReader(orderedUniqueSources(found), config, filter);
     }
 
     public static CombiningJFRReader fromPaths(
@@ -321,125 +336,198 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
         return fromPaths(paths, filter, reconstitute, new NoopStatistic());
     }
 
-    private static List<ReaderAndReadEvents> orderedUniqueReaders(
-            List<ReaderAndReadEvents> readers) {
-        var sorted =
-                readers.stream()
-                        .sorted(
-                                Comparator.comparingLong(
-                                        a -> a.reader().getUniverse().getStartTimeNanos()))
-                        .toList();
-        // remove all readers that have the same start time and configuration, log a warning
+    private static List<Source> orderedUniqueSources(List<Source> found) {
+        var sorted = new ArrayList<>(found);
+        sorted.sort(Comparator.comparingLong(Source::startNanos));
+        // remove all inputs with the same content, log a warning
         var seen = new HashSet<String>();
-        var uniqueReaders = new ArrayList<ReaderAndReadEvents>();
-        for (var reader : sorted) {
-            reader.reader().readTillFirstEvent();
-            // files condensed from parts of the same JFR chunk share start time and configuration
-            // but hold different events: only a file that also starts with the same event is a
-            // duplicate
-            var key =
-                    reader.reader().getUniverse().getStartTimeNanos()
-                            + ":"
-                            + reader.startMessage().generatorConfiguration()
-                            + ":"
-                            + (reader.alreadyReadEvents().isEmpty()
-                                    ? ""
-                                    : reader.alreadyReadEvents().get(0).toString());
-            if (seen.add(key)) {
-                uniqueReaders.add(reader);
+        var unique = new ArrayList<Source>();
+        for (var source : sorted) {
+            if (seen.add(source.key())) {
+                unique.add(source);
             } else {
                 System.err.println(
-                        "Warning: Multiple files with the same start time, configuration and first"
-                                + " event, only using the first one");
+                        "Warning: Multiple files with the same start time, configuration and"
+                                + " content, only using the first one: "
+                                + source.name());
             }
         }
-        return uniqueReaders;
+        return unique;
     }
 
-    private static List<ReaderAndReadEvents> readersForPath(
-            Path path,
-            boolean reconstitute,
-            boolean skipRecursiveCompletion,
-            Statistic statistics,
-            @Nullable Set<String> onlyEventTypes) {
+    /**
+     * Probes the files: opens each one, reads up to its first event and closes it again, so nothing
+     * stays open until it is read.
+     */
+    private static void sourcesForPath(Path path, ReaderConfig config, List<Source> into) {
         if (Files.isDirectory(path)) {
             var files = path.toFile().listFiles();
             if (files == null) {
-                return List.of();
+                return;
             }
-            return Arrays.stream(files)
-                    .filter(f -> f.getName().endsWith(".cjfr") || f.getName().endsWith(".jfr"))
-                    .map(
-                            f ->
-                                    readersForPath(
-                                            f.toPath(),
-                                            reconstitute,
-                                            skipRecursiveCompletion,
-                                            statistics,
-                                            onlyEventTypes))
-                    .flatMap(List::stream)
-                    .toList();
+            for (var f : files) {
+                if (f.getName().endsWith(".cjfr") || f.getName().endsWith(".jfr")) {
+                    sourcesForPath(f.toPath(), config, into);
+                }
+            }
+            return;
         }
         if (Files.isRegularFile(path) && path.toString().endsWith(".cjfr")) {
-            try {
-                return List.of(
-                        readerForInputStream(
-                                path.toString(),
-                                Files.newInputStream(path),
-                                reconstitute,
-                                skipRecursiveCompletion,
-                                statistics,
-                                onlyEventTypes));
-            } catch (IOException e) {
-                throw new RuntimeException(e);
-            }
+            into.add(probeCjfr(path, config));
+            return;
         }
         if (Files.isRegularFile(path) && path.toString().endsWith(".jfr")) {
-            return List.of(
-                    readerForJFRFile(
-                            path,
-                            reconstitute,
-                            skipRecursiveCompletion,
-                            statistics,
-                            onlyEventTypes));
+            into.add(probeJfr(path));
+            return;
         }
         // check if file is zip or tar.gz file
         if (isZip(path)) {
-            return readersForZip(
-                    path, reconstitute, skipRecursiveCompletion, statistics, onlyEventTypes);
+            // unpack all .cjfr/.jfr files to a temp folder
+            // reading directly from the zip file is not possible because individual files are
+            // read independently and may need random access
+            List<Path> cjfrFiles;
+            try {
+                cjfrFiles =
+                        CLIUtils.extractMatchingZipEntries(
+                                path,
+                                entryName ->
+                                        entryName.endsWith(".cjfr") || entryName.endsWith(".jfr"),
+                                "jfr-cli");
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+            for (Path p : cjfrFiles) {
+                sourcesForPath(p, config, into);
+            }
         }
-        return List.of();
     }
 
-    private static ReaderAndReadEvents readerForInputStream(
-            String source,
-            InputStream is,
-            boolean reconstitute,
-            boolean skipRecursiveCompletion,
-            Statistic statistics,
-            @Nullable Set<String> onlyEventTypes) {
+    private static BasicJFRReader newReader(InputStream is, String source, ReaderConfig config) {
         var reader =
                 new BasicJFRReader(
                         new CondensedInputStream(new java.io.BufferedInputStream(is, 65536))
                                 .setSource(source),
                         BasicJFRReader.Options.DEFAULT
-                                .withReconstitute(reconstitute)
-                                .withSkipRecursiveCompletion(skipRecursiveCompletion)
-                                .withReconstituteOnlyEventTypes(onlyEventTypes));
-        reader.setStatistics(statistics);
-        var alreadyReadEvents = new ArrayList<ReadStruct>();
-        var event = reader.readNextEvent();
-        if (event != null) {
-            alreadyReadEvents.add(event);
-        } else if (reader.getUniverse().getStartTimeNanos() == -1) {
-            // No events and no valid universe metadata — file is truncated or corrupt
-            throw new RIOException(
-                    "File appears to be truncated or corrupt: "
-                            + "no events or valid metadata found in "
-                            + source);
+                                .withReconstitute(config.reconstitute())
+                                .withSkipRecursiveCompletion(config.skipRecursiveCompletion())
+                                .withReconstituteOnlyEventTypes(config.onlyEventTypes()));
+        reader.setStatistics(config.statistics());
+        return reader;
+    }
+
+    private static Source probeCjfr(Path path, ReaderConfig config) {
+        String source = path.toString();
+        InputStream is = null;
+        try {
+            is = Files.newInputStream(path);
+            var reader = newReader(is, source, config);
+            var event = reader.readNextEvent();
+            if (reader.getTruncationCause()
+                            instanceof RIOException.UnsupportedFormatVersionException
+                    || reader.getTruncationCause()
+                            instanceof RIOException.UnsupportedOldFormatVersionException) {
+                // not damaged: written by an older or newer tool, say so
+                throw reader.getTruncationCause();
+            }
+            if (event == null && reader.getUniverse().getStartTimeNanos() == -1) {
+                // No events and no valid universe metadata — file is truncated or corrupt
+                throw new RIOException(
+                        "File appears to be truncated or corrupt: "
+                                + "no events or valid metadata found in "
+                                + source);
+            }
+            var universe = reader.getUniverse();
+            var footer = me.bechberger.condensed.CJFRFooterReader.tryRead(path).orElse(null);
+            // the content identity: two inputs are the same only if they have the same bytes (a
+            // shared start time, configuration and first event does not make them the same)
+            String content = contentIdentity(path, footer);
+            Set<String> typeNames = new HashSet<>();
+            if (footer != null) {
+                typeNames.addAll(footer.eventCounts().keySet());
+                typeNames.addAll(footer.eventTypeLabels().keySet());
+            }
+            return new Source(
+                    source,
+                    path,
+                    null,
+                    universe.getStartTimeNanos(),
+                    universe.getGmtOffsetMillis(),
+                    endNanos(reader),
+                    reader.getStartMessage(),
+                    universe.getStartTimeNanos()
+                            + ":"
+                            + reader.getStartMessage().generatorConfiguration()
+                            + ":"
+                            + content,
+                    typeNames);
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        } finally {
+            closeQuietly(is);
         }
-        var startMessage = reader.getStartMessage();
-        return new ReaderAndReadEvents(reader, startMessage, alreadyReadEvents);
+    }
+
+    private static String contentIdentity(
+            Path path, @Nullable me.bechberger.condensed.CJFRFooter footer) throws IOException {
+        if (footer != null && footer.mainStreamCrc32() != 0) {
+            return "crc" + footer.mainStreamCrc32() + ":" + Files.size(path);
+        }
+        var crc = new java.util.zip.CRC32();
+        byte[] buffer = new byte[65536];
+        try (InputStream in = Files.newInputStream(path)) {
+            int n;
+            while ((n = in.read(buffer)) > 0) {
+                crc.update(buffer, 0, n);
+            }
+        }
+        return "full" + crc.getValue() + ":" + Files.size(path);
+    }
+
+    private static Source probeJfr(Path path) {
+        long start;
+        try {
+            start = BasicJFRWriter.readChunkStartTimeNanos(path);
+        } catch (IOException | RuntimeException e) {
+            start = Long.MAX_VALUE; // unknown: sorted last
+        }
+        long gmt = BasicJFRWriter.readChunkGmtOffsetMillis(path);
+        String key;
+        try {
+            key =
+                    "jfr:"
+                            + path.toRealPath()
+                            + ":"
+                            + Files.size(path)
+                            + ":"
+                            + Files.getLastModifiedTime(path).toMillis();
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+        return new Source(
+                path.toString(),
+                null,
+                path,
+                start,
+                gmt,
+                start,
+                new StartMessage(
+                        me.bechberger.jfr.cli.Constants.FORMAT_VERSION,
+                        "condensed jfr cli",
+                        me.bechberger.jfr.cli.Constants.VERSION,
+                        ON_THE_FLY_CONFIG.name(),
+                        Compression.DEFAULT),
+                key,
+                Set.of());
+    }
+
+    private static void closeQuietly(@Nullable AutoCloseable closeable) {
+        if (closeable != null) {
+            try {
+                closeable.close();
+            } catch (Exception ignored) {
+                // nothing left to read from it anyway
+            }
+        }
     }
 
     /**
@@ -458,12 +546,7 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
                     .withCombineThreadParkLossless(false);
 
     /** Condense a .jfr file on-the-fly and return a reader for the condensed data */
-    private static ReaderAndReadEvents readerForJFRFile(
-            Path jfrPath,
-            boolean reconstitute,
-            boolean skipRecursiveCompletion,
-            Statistic statistics,
-            @Nullable Set<String> onlyEventTypes) {
+    private static Open openJfr(Path jfrPath, ReaderConfig config) {
         try {
             var baos = new java.io.ByteArrayOutputStream();
             try (var out =
@@ -493,8 +576,9 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
                         // required types up front), skip condensing everything else. Each event
                         // carries its own resolved struct values, so dropping an unwanted type
                         // cannot corrupt a wanted one — this is a pure ingestion filter.
-                        if (onlyEventTypes != null
-                                && !onlyEventTypes.contains(event.getEventType().getName())) {
+                        if (config.onlyEventTypes() != null
+                                && !config.onlyEventTypes()
+                                        .contains(event.getEventType().getName())) {
                             continue;
                         }
                         writer.processEvent(event);
@@ -503,82 +587,44 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
                 writer.close();
             }
             byte[] condensedBytes = baos.toByteArray();
-            var result =
-                    readerForInputStream(
-                            jfrPath.toString(),
+            return new Open(
+                    newReader(
                             new java.io.ByteArrayInputStream(condensedBytes),
-                            reconstitute,
-                            skipRecursiveCompletion,
-                            statistics,
-                            onlyEventTypes);
-            return new ReaderAndReadEvents(
-                    result.reader(),
-                    result.startMessage(),
-                    result.alreadyReadEvents(),
+                            jfrPath.toString(),
+                            config),
                     condensedBytes);
         } catch (IOException e) {
             throw new RuntimeException("Failed to condense JFR file: " + jfrPath, e);
         }
     }
 
-    private static List<ReaderAndReadEvents> readersForZip(
-            Path path,
-            boolean reconstitute,
-            boolean skipRecursiveCompletion,
-            Statistic statistics,
-            @Nullable Set<String> onlyEventTypes) {
-        // unpack all .cjfr/.jfr files to a temp folder
-        // reading directly from the zip file is not possible because individual files are read
-        // independently and may need random access
-        List<Path> cjfrFiles;
+    private Open open(Source source) {
         try {
-            cjfrFiles =
-                    CLIUtils.extractMatchingZipEntries(
-                            path,
-                            entryName -> entryName.endsWith(".cjfr") || entryName.endsWith(".jfr"),
-                            "jfr-cli");
+            if (source.jfr() != null) {
+                return openJfr(source.jfr(), config);
+            }
+            return new Open(
+                    newReader(Files.newInputStream(source.cjfr()), source.name(), config), null);
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
-        return cjfrFiles.stream()
-                .flatMap(
-                        p ->
-                                readersForPath(
-                                        p,
-                                        reconstitute,
-                                        skipRecursiveCompletion,
-                                        statistics,
-                                        onlyEventTypes)
-                                        .stream())
-                .toList();
     }
 
     @Override
     public ReadStruct readNextEvent() {
         while (true) {
             if (currentReader == null) {
-                if (currentReaderIndex >= readers.size()) {
+                if (currentSourceIndex >= sources.size()) {
                     return null;
                 }
-                currentReader = readers.get(currentReaderIndex);
+                openCurrent();
             }
-            if (currentEventIndex >= currentReader.alreadyReadEvents.size()) {
-                var event = currentReader.reader().readNextEvent();
-                if (event == null) {
-                    // all events are read (and materialized), free the file handle
-                    checkTruncation(currentReader);
-                    closeQuietly(currentReader);
-                    currentReader = null;
-                    currentReaderIndex++;
-                    currentEventIndex = 0;
-                    continue;
-                }
-                if (filter != null && !filter.test(event)) {
-                    continue;
-                }
-                return event;
+            var event = currentReader.readNextEvent();
+            if (event == null) {
+                // all events are read (and materialized), free the file handle
+                finishCurrent();
+                continue;
             }
-            var event = currentReader.alreadyReadEvents.get(currentEventIndex++);
             if (filter != null && !filter.test(event)) {
                 continue;
             }
@@ -586,20 +632,56 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
         }
     }
 
-    private static void closeQuietly(ReaderAndReadEvents reader) {
-        try {
-            reader.reader().getInputStream().close();
-        } catch (RuntimeException ignored) {
-            // nothing left to read from it anyway
+    private static long endNanos(BasicJFRReader reader) {
+        var end = reader.getEndTime();
+        return end.getEpochSecond() * 1_000_000_000L + end.getNano();
+    }
+
+    private void openCurrent() {
+        var opened = open(sources.get(currentSourceIndex));
+        currentReader = opened.reader();
+        if (opened.condensedBytes() != null) {
+            me.bechberger.condensed.CJFRFooterReader.tryRead(opened.condensedBytes())
+                    .ifPresent(inMemoryFooters::add);
         }
+    }
+
+    /** The current input is exhausted: keep what is needed of it, close it */
+    private void finishCurrent() {
+        var reader = currentReader;
+        currentReader = null;
+        currentSourceIndex++;
+        checkTruncation(reader);
+        maxEndNanos = Math.max(maxEndNanos, endNanos(reader));
+        retainTypes(reader);
+        // only the types of the last segment are kept (and no cached values)
+        lastStream = reader.getInputStream();
+        if (!config.skipRecursiveCompletion()) {
+            // the events are fully materialized, nothing reads the caches any more (lazy events
+            // resolve their references through them, so keep them then)
+            lastStream.getUniverse().getReadingCaches().clear();
+        }
+        closeQuietly(reader.getInputStream());
+    }
+
+    private void retainTypes(BasicJFRReader reader) {
+        reader.getInputStream()
+                .getTypeCollection()
+                .getTypes()
+                .forEach(
+                        t -> {
+                            if (t.getName() != null) knownTypeNames.add(t.getName());
+                        });
     }
 
     /** Closes the input files that are not yet read to the end */
     @Override
     public void close() {
-        for (var reader : readers) {
-            closeQuietly(reader);
+        if (currentReader != null) {
+            closeQuietly(currentReader.getInputStream());
+            currentReader = null;
         }
+        currentSourceIndex = sources.size();
     }
 
     /**
@@ -608,23 +690,23 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
      * compression, or written by an older version) can be combined: the combined message has the
      * newest version and, if they differ, the compression of the first file.
      */
-    private static StartMessage createCombinedStartMessage(List<ReaderAndReadEvents> readers) {
+    private static StartMessage createCombinedStartMessage(List<Source> sources) {
         Set<Integer> versions = new HashSet<>();
         Set<String> generatorNames = new HashSet<>();
         Set<String> generatorVersions = new HashSet<>();
         Set<String> generatorConfigurations = new HashSet<>();
-        for (var reader : readers) {
-            versions.add(reader.startMessage.version());
-            generatorNames.add(reader.startMessage.generatorName());
-            generatorVersions.add(reader.startMessage.generatorVersion());
-            generatorConfigurations.add(reader.startMessage.generatorConfiguration());
+        for (var source : sources) {
+            versions.add(source.startMessage().version());
+            generatorNames.add(source.startMessage().generatorName());
+            generatorVersions.add(source.startMessage().generatorVersion());
+            generatorConfigurations.add(source.startMessage().generatorConfiguration());
         }
         return new StartMessage(
                 Collections.max(versions),
                 String.join(", ", generatorNames),
                 String.join(", ", generatorVersions),
                 String.join(", ", generatorConfigurations),
-                readers.get(0).startMessage.compression());
+                sources.get(0).startMessage().compression());
     }
 
     @Override
@@ -633,43 +715,59 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
     }
 
     @Override
+    public Instant getSegmentStartTime() {
+        int index = Math.min(currentSourceIndex, sources.size() - 1);
+        return Instant.ofEpochSecond(0, sources.get(index).startNanos());
+    }
+
+    private SchemaMigrations migrations = SchemaMigrations.defaults();
+
+    /**
+     * The migrations the {@linkplain #getSchemaRegistry() union schema} applies (default: the
+     * {@linkplain SchemaMigrations#defaults() defaults}); call before reading
+     */
+    public CombiningJFRReader setMigrations(SchemaMigrations migrations) {
+        this.migrations = migrations;
+        this.schemaRegistry = null;
+        return this;
+    }
+
+    @Override
     public Instant getStartTime() {
-        return Instant.ofEpochSecond(0, readers.get(0).reader().getUniverse().getStartTimeNanos());
+        return Instant.ofEpochSecond(0, sources.get(0).startNanos());
     }
 
     @Override
     public long getGmtOffsetMillis() {
-        return readers.get(0).reader().getUniverse().getGmtOffsetMillis();
+        return sources.get(0).gmtOffsetMillis();
     }
 
     @Override
     public Instant getEndTime() {
-        return readers.stream()
-                .map(reader -> reader.reader().getEndTime())
-                .max(Comparator.naturalOrder())
-                .orElseGet(this::getStartTime);
+        long end = maxEndNanos;
+        if (currentReader != null) {
+            end = Math.max(end, endNanos(currentReader));
+        }
+        return Instant.ofEpochSecond(0, end);
     }
 
     /**
-     * Returns footers parsed from in-memory condensed bytes (on-the-fly .jfr condensations). Each
-     * reader that was created from a byte array (not a disk file) contributes one entry. The result
-     * is used by the view command to get the full eventTypeLabels map without re-reading the JFR.
+     * Returns footers parsed from in-memory condensed bytes (on-the-fly .jfr condensations) of the
+     * inputs read so far. The result is used by the view command to get the full eventTypeLabels
+     * map without re-reading the JFR.
      */
     public List<me.bechberger.condensed.CJFRFooter> inMemoryFooters() {
-        List<me.bechberger.condensed.CJFRFooter> result = new ArrayList<>();
-        for (var r : readers) {
-            if (r.condensedBytes() == null) continue;
-            me.bechberger.condensed.CJFRFooterReader.tryRead(r.condensedBytes())
-                    .ifPresent(result::add);
-        }
-        return result;
+        return List.copyOf(inMemoryFooters);
     }
 
-    /** Returns all event type names defined in the underlying streams (including 0-count types). */
+    /**
+     * Returns all event type names defined in the underlying streams (including 0-count types): the
+     * types of the inputs read so far, and the event types the footers of all inputs list.
+     */
     public Set<String> getAllKnownTypeNames() {
-        Set<String> names = new HashSet<>();
-        for (var r : readers) {
-            r.reader()
+        Set<String> names = new HashSet<>(knownTypeNames);
+        if (currentReader != null) {
+            currentReader
                     .getInputStream()
                     .getTypeCollection()
                     .getTypes()
@@ -683,11 +781,37 @@ public class CombiningJFRReader implements JFRReader, AutoCloseable {
 
     @Override
     public CondensedInputStream getInputStream() {
-        if (currentReader != null) {
-            return currentReader.reader().getInputStream();
+        if (currentReader == null && currentSourceIndex < sources.size()) {
+            openCurrent(); // the first input, for callers that look at its types before reading
         }
-        int index = Math.min(currentReaderIndex, readers.size() - 1);
-        return readers.get(index).reader().getInputStream();
+        if (currentReader != null) {
+            return currentReader.getInputStream();
+        }
+        return Objects.requireNonNull(lastStream);
+    }
+
+    /**
+     * The union of the layouts of all inputs (see {@link SchemaRegistry}): reads the inputs once,
+     * one at a time, when there are several. Null for a single input.
+     */
+    @Override
+    public @Nullable SchemaRegistry getSchemaRegistry() {
+        if (sources.size() <= 1) {
+            return null;
+        }
+        if (schemaRegistry == null) {
+            var registry = new SchemaRegistry(migrations);
+            for (var source : sources) {
+                var opened = open(source);
+                try {
+                    registry.scan(opened.reader());
+                } finally {
+                    closeQuietly(opened.reader().getInputStream());
+                }
+            }
+            schemaRegistry = registry.freeze();
+        }
+        return schemaRegistry;
     }
 
     /**

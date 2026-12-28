@@ -48,4 +48,23 @@ public interface JFRReader {
     }
 
     CondensedInputStream getInputStream();
+
+    /**
+     * The start time of the segment the last event came from: for migrations that apply to the
+     * segments before a point in time. A reader that chains segments overrides it.
+     */
+    default Instant getSegmentStartTime() {
+        return getStartTime();
+    }
+
+    /**
+     * The union of the layouts of all same-named types of the segments this reader reads, if it
+     * reads several (oldest first) and can tell them up front, so that {@link
+     * me.bechberger.jfr.WritingJFRReader} can write one metadata entry per type name. Null: the
+     * reader reads one layout per type name, or cannot tell.
+     */
+    default @org.jetbrains.annotations.Nullable me.bechberger.jfr.SchemaRegistry
+            getSchemaRegistry() {
+        return null;
+    }
 }

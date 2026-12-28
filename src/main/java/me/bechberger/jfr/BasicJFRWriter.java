@@ -5,7 +5,6 @@ import static me.bechberger.condensed.types.TypeCollection.normalize;
 import static me.bechberger.jfr.ReducedJFRTypes.REDUCED_JFR_TYPES;
 
 import java.io.IOException;
-import java.nio.charset.Charset;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.*;
@@ -317,8 +316,7 @@ public class BasicJFRWriter {
             case "char" -> new IntType(id, name, "", 2, false, OverflowMode.ERROR);
             case "boolean" -> new BooleanType(id, name, "");
             case "long", "int" -> new VarIntType(id, name, "", !isUnsigned);
-            case "java.lang.String" ->
-                    new StringType(id, name, "", Charset.defaultCharset().toString());
+            case "java.lang.String" -> new StringType(id, name, "", "UTF-8");
             case "float" -> new FloatType(id, name, "", Type.FLOAT32);
             case "double" -> new FloatType(id, name, "", getDoubleStorageType());
             default ->
@@ -331,12 +329,14 @@ public class BasicJFRWriter {
     }
 
     private Type getDoubleStorageType() {
+        // lossy tiers narrow a double only if the value fits (a float16 or float32 would turn a
+        // large or tiny value into Infinity or zero), else it keeps a wider type
         if (configuration.removeTypeInformationFromStackFrames()) {
-            // reduced config: full float16 to squeeze maximum space
-            return Type.FLOAT16;
+            // reduced config: float16 to squeeze maximum space
+            return Type.ADAPTIVE16;
         }
         if (configuration.memoryAsBFloat16()) {
-            return Type.FLOAT32;
+            return Type.ADAPTIVE32;
         }
         return Type.FLOAT64;
     }
@@ -585,11 +585,11 @@ public class BasicJFRWriter {
             }
             case "short" -> {
                 var acc = UnsafeRecordedObjectAccessor.intField(field.getName(), 0);
-                yield new GetterAndCachedType(event -> (short) acc.get(event), varIntType);
+                yield new GetterAndCachedType(event -> (long) (short) acc.get(event), varIntType);
             }
             case "byte" -> {
                 var acc = UnsafeRecordedObjectAccessor.intField(field.getName(), 0);
-                yield new GetterAndCachedType(event -> (byte) acc.get(event), varIntType);
+                yield new GetterAndCachedType(event -> (long) (byte) acc.get(event), varIntType);
             }
             case "long" -> {
                 var acc = UnsafeRecordedObjectAccessor.longField(field.getName(), 0L);
@@ -689,7 +689,10 @@ public class BasicJFRWriter {
                                 ? null
                                 : ReducedStackTrace.create(
                                         (RecordedStackTrace) trace,
-                                        (int) configuration.maxStackTraceDepth());
+                                        (int)
+                                                Math.min(
+                                                        configuration.maxStackTraceDepth(),
+                                                        Integer.MAX_VALUE));
                     },
                     getReducedStackTraceType(field));
         }
@@ -872,8 +875,19 @@ public class BasicJFRWriter {
     }
 
     String getEventDescription(EventType type) {
-        return getTypeDescription(
-                type.getLabel(), type.getDescription(), type.getAnnotationElements());
+        var description =
+                getTypeDescription(
+                        type.getLabel(), type.getDescription(), type.getAnnotationElements());
+        // marks the type as an event type, so inflation can write the metadata of event types
+        // without events (the description is a JSON array that ends here)
+        return description.substring(0, description.length() - 1) + ",\"" + EVENT_MARKER + "\"]";
+    }
+
+    private static final String EVENT_MARKER = "event";
+
+    /** Is the type description one of an event type (written by {@link #getEventDescription})? */
+    public static boolean isEventDescription(@Nullable String description) {
+        return description != null && description.endsWith(",\"" + EVENT_MARKER + "\"]");
     }
 
     /**
@@ -1458,12 +1472,28 @@ public class BasicJFRWriter {
     }
 
     /**
+     * Reads a string length and checks that the data can hold it (every character takes at least
+     * one byte), so a corrupt length cannot make the reader allocate gigabytes
+     */
+    private static int checkedMetadataLength(byte[] data, long[] cursor)
+            throws java.io.IOException {
+        long len = readVarLong(data, cursor);
+        if (len < 0 || len > data.length - cursor[0]) {
+            throw new java.io.IOException("Corrupt metadata string length: " + len);
+        }
+        return (int) len;
+    }
+
+    /**
      * Reads a single metadata-pool string. JMC encodes an encoding byte then a payload: 0=null,
      * 1=empty, 3=UTF-8 (varint length + bytes), 4=char array (varint length + varint chars),
      * 5=Latin-1 (varint length + bytes).
      */
     private static String readMetadataString(byte[] data, long[] cursor)
             throws java.io.IOException {
+        if (cursor[0] < 0 || cursor[0] >= data.length) {
+            throw new java.io.IOException("Metadata string beyond the end of the data");
+        }
         int enc = data[(int) cursor[0]++] & 0xff;
         switch (enc) {
             case 0:
@@ -1472,7 +1502,7 @@ public class BasicJFRWriter {
                 return "";
             case 3:
                 {
-                    int len = (int) readVarLong(data, cursor);
+                    int len = checkedMetadataLength(data, cursor);
                     int pos = (int) cursor[0];
                     String s = new String(data, pos, len, java.nio.charset.StandardCharsets.UTF_8);
                     cursor[0] = pos + len;
@@ -1480,7 +1510,7 @@ public class BasicJFRWriter {
                 }
             case 4:
                 {
-                    int len = (int) readVarLong(data, cursor);
+                    int len = checkedMetadataLength(data, cursor);
                     StringBuilder sb = new StringBuilder(len);
                     for (int i = 0; i < len; i++) {
                         sb.append((char) readVarLong(data, cursor));
@@ -1489,7 +1519,7 @@ public class BasicJFRWriter {
                 }
             case 5:
                 {
-                    int len = (int) readVarLong(data, cursor);
+                    int len = checkedMetadataLength(data, cursor);
                     int pos = (int) cursor[0];
                     String s =
                             new String(

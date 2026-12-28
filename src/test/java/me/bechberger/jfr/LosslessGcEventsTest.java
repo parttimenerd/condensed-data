@@ -45,8 +45,7 @@ public class LosslessGcEventsTest {
     private static List<String> dumps(Path file, List<String> types) throws Exception {
         List<String> lines = new ArrayList<>();
         for (var e : GcRecordingSupport.events(file, types)) {
-            if (e.getEventType().getName().equals("jdk.G1HeapRegionTypeChange")
-                    && sameFromTo(e)) {
+            if (e.getEventType().getName().equals("jdk.G1HeapRegionTypeChange") && sameFromTo(e)) {
                 continue; // from == to: dropped by design in every preset
             }
             lines.add(GcRecordingSupport.dumpFull(e));
@@ -119,57 +118,41 @@ public class LosslessGcEventsTest {
 
     @Test
     public void formatVersionIsBumped() {
-        assertEquals(3, me.bechberger.condensed.Constants.VERSION);
+        assertEquals(4, me.bechberger.condensed.Constants.VERSION);
+        assertEquals(4, me.bechberger.condensed.Constants.MIN_VERSION);
     }
 
-    /** Files written by format v2 (generated from the code before the change) read as before. */
+    /**
+     * Files of the old format (v2, written before format v4) are rejected with a clear error that
+     * tells to re-condense, not read as garbage or reported as damaged data.
+     */
     @Test
-    public void oldFormatFilesStillInflateAsBefore() throws Exception {
-        for (String name : List.of("lossless", "default")) {
-            Path cjfr = resource("old-" + name + ".cjfr", dir.resolve("old-" + name + ".cjfr"));
-            List<String> expected =
-                    Files.readAllLines(
-                            resource(
-                                    "old-" + name + ".expected.txt",
-                                    dir.resolve("old-" + name + ".txt")));
-            Path inflated = GcRecordingSupport.inflate(cjfr, dir.resolve("old-" + name + ".jfr"));
-            List<String> actual = new ArrayList<>();
-            for (var e : GcRecordingSupport.events(inflated, OLD_FORMAT_TYPES)) {
-                actual.add(GcRecordingSupport.dump(e));
-            }
-            assertEquals(expected, actual, name);
-        }
-    }
-
-    /** CombiningJFRReader and JFRSlicer with a v2 and a v3 input */
-    @Test
-    public void oldAndNewFilesCanBeCombinedAndSliced() throws Exception {
-        Path old = resource("old-lossless.cjfr", dir.resolve("mix-old.cjfr"));
-        Path neu =
-                GcRecordingSupport.condense(
-                        jfr, dir.resolve("mix-new.cjfr"), Configuration.LOSSLESS);
-        long oldTen =
-                GcRecordingSupport.events(
-                                GcRecordingSupport.inflate(old, dir.resolve("mix-old.jfr")),
-                                List.of("jdk.TenuringDistribution"))
-                        .size();
-        long newTen = GcRecordingSupport.events(jfr, List.of("jdk.TenuringDistribution")).size();
-
-        var reader = CombiningJFRReader.fromPaths(List.of(old, neu));
-        assertEquals(3, reader.getStartMessage().version());
-        long seen = 0;
-        for (var e = reader.readNextEvent(); e != null; e = reader.readNextEvent()) {
-            if (e.getType().getName().equals("jdk.TenuringDistribution")) {
-                seen++;
-            }
-        }
-        assertEquals(oldTen + newTen, seen);
-
-        Path out = dir.resolve("mix-slice.jfr");
-        JFRSlicer.slice(List.of(old, neu), Instant.EPOCH, Instant.now().plusSeconds(60), out);
-        assertEquals(
-                oldTen + newTen,
-                GcRecordingSupport.events(out, List.of("jdk.TenuringDistribution")).size());
+    public void oldFormatFilesAreRejectedWithAClearError() throws Exception {
+        Path old = resource("old-lossless.cjfr", dir.resolve("old-lossless.cjfr"));
+        var error =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        me.bechberger.condensed.RIOException.class,
+                        () -> {
+                            try (var in =
+                                    new me.bechberger.condensed.CondensedInputStream(
+                                            Files.newInputStream(old))) {
+                                new BasicJFRReader(
+                                                in,
+                                                BasicJFRReader.Options.DEFAULT
+                                                        .withIgnoreCloseErrors(false))
+                                        .readNextEvent();
+                            }
+                        });
+        assertTrue(
+                error.getMessage().contains("old condensed-data format version 2"),
+                error.getMessage());
+        assertTrue(error.getMessage().contains("re-condense"), error.getMessage());
+        // the same through the combining reader (what every CLI command uses)
+        var combined =
+                org.junit.jupiter.api.Assertions.assertThrows(
+                        me.bechberger.condensed.RIOException.class,
+                        () -> CombiningJFRReader.fromPaths(List.of(old)));
+        assertTrue(combined.getMessage().contains("re-condense"), combined.getMessage());
     }
 
     private static Path resource(String name, Path target) throws Exception {

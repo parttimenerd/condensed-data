@@ -100,6 +100,8 @@ nav:
       - Configuration Reference: configurations.md
       - JAR Release Selection: jar-releases.md
       - Reader Library: reader-library.md
+      - Schema Evolution: schema-evolution.md
+      - Changing the Format: format-changes.md
       - JMC Integration: jmc-integration.md
   - Cookbooks:
       - GC Regression Hunt: cookbook-gc-regression.md

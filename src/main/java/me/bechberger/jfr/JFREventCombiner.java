@@ -648,6 +648,24 @@ public class JFREventCombiner extends EventCombiner {
             return List.of();
         }
 
+        /**
+         * State that spans the combined events of one inflation session (for reconstitutors that
+         * replay running values), null for stateless reconstitutors. Reconstitutors are shared
+         * between sessions, so the state must not live in them.
+         */
+        public @Nullable Object createSessionState() {
+            return null;
+        }
+
+        /** As {@link #reconstitute(StructType, ReadStruct, EventBuilder)} with the session state */
+        public <E> List<E> reconstitute(
+                StructType<?, ?> resultEventType,
+                ReadStruct combinedReadEvent,
+                EventBuilder<E, ?> builder,
+                @Nullable Object sessionState) {
+            return reconstitute(resultEventType, combinedReadEvent, builder);
+        }
+
         /** Construct a ReadStruct event from it's fields */
         public static class ReadStructEventBuilder
                 extends EventBuilder<ReadStruct, ReadStructEventBuilder> {
@@ -674,6 +692,14 @@ public class JFREventCombiner extends EventCombiner {
                         getCombinedReadEvent(), newTypeName, typeCollection);
             }
         }
+    }
+
+    /** The observations stored for one key: a list of them, or one value */
+    static List<Object> observations(@Nullable Object value) {
+        if (value instanceof ReadList<?> list) {
+            return new ArrayList<Object>(list);
+        }
+        return java.util.Collections.singletonList(value);
     }
 
     record GCIdToken(long gcId) {}
@@ -1233,17 +1259,18 @@ public class JFREventCombiner extends EventCombiner {
                                                 java.time.temporal.ChronoUnit.NANOS.between(
                                                         firstStart[0], e.getStartTime()))
                                     });
-            return new MapValue<RecordedEvent, Long, long[]>(
+            // every observation of an age (a GC id can report an age more than once, at different
+            // times) is kept: a list of (size, start delta) per age
+            return new MapValue<RecordedEvent, Long, List<long[]>>(
                     ageKey,
-                    new SingleValue<RecordedEvent, long[]>(
-                            sizeAndDelta,
-                            // sum the sizes, keep the first start delta
-                            (a, b) -> a == null ? b : new long[] {a[0] + b[0], a[1]},
-                            () -> null),
+                    new ArrayValue<RecordedEvent, long[]>(sizeAndDelta),
                     map ->
                             configuration.ignoreZeroSizedTenuredAges()
                                     ? map.entrySet().stream()
-                                            .filter(e -> e.getValue()[0] != 0L)
+                                            .filter(
+                                                    e ->
+                                                            e.getValue().stream()
+                                                                    .anyMatch(v -> v[0] != 0L))
                                             .toList()
                                     : new ArrayList<>(map.entrySet()));
         }
@@ -1264,21 +1291,33 @@ public class JFREventCombiner extends EventCombiner {
             builder.put("gcId").addStandardFieldsIfNeeded();
             Instant first = combinedReadEvent.getInstant("startTime");
             return combinedReadEvent.<Object, Object>asMapEntryList("age").stream()
-                    .map(
-                            e -> {
-                                builder.put("age", e.getKey());
-                                // v2 files: value is the size, v3 (ns): struct with start delta
-                                if (e.getValue() instanceof ReadStruct s) {
-                                    builder.put("size", s.get("size"));
-                                    long delta =
-                                            TenuringDistributionCombiner.unzigzag(
-                                                    ((Number) s.get("startDelta")).longValue());
-                                    builder.put("startTime", first.plusNanos(delta));
-                                } else {
-                                    builder.put("size", e.getValue());
-                                }
-                                return builder.build();
-                            })
+                    .flatMap(
+                            e ->
+                                    observations(e.getValue()).stream()
+                                            .map(
+                                                    value -> {
+                                                        builder.put("age", e.getKey());
+                                                        // lossy: the sizes of the age summed;
+                                                        // nanosecond timestamps: the size and the
+                                                        // start delta of every observation
+                                                        if (value instanceof ReadStruct s) {
+                                                            builder.put("size", s.get("size"));
+                                                            long delta =
+                                                                    TenuringDistributionCombiner
+                                                                            .unzigzag(
+                                                                                    ((Number)
+                                                                                                    s
+                                                                                                            .get(
+                                                                                                                    "startDelta"))
+                                                                                            .longValue());
+                                                            builder.put(
+                                                                    "startTime",
+                                                                    first.plusNanos(delta));
+                                                        } else {
+                                                            builder.put("size", value);
+                                                        }
+                                                        return builder.build();
+                                                    }))
                     .toList();
         }
     }
@@ -1408,11 +1447,11 @@ public class JFREventCombiner extends EventCombiner {
                                                                             "duration",
                                                                             phaseEntry.get(
                                                                                     "duration"));
-                                                            Object thread =
-                                                                    phaseEntry.get("eventThread");
-                                                            if (thread != null) {
-                                                                builder.put("eventThread", thread);
-                                                            }
+                                                            // a null thread must reset the
+                                                            // builder, not keep the last one
+                                                            builder.put(
+                                                                    "eventThread",
+                                                                    phaseEntry.get("eventThread"));
                                                             return builder.build();
                                                         }
                                                         return builder.put("name", e.getKey())
@@ -1609,10 +1648,10 @@ public class JFREventCombiner extends EventCombiner {
                                                         if (startTime != null) {
                                                             builder.put("startTime", startTime);
                                                         }
-                                                        Object thread = struct.get("eventThread");
-                                                        if (thread != null) {
-                                                            builder.put("eventThread", thread);
-                                                        }
+                                                        // a null thread must reset the builder
+                                                        builder.put(
+                                                                "eventThread",
+                                                                struct.get("eventThread"));
                                                         return builder.build();
                                                     });
                                 } else {
@@ -1625,10 +1664,7 @@ public class JFREventCombiner extends EventCombiner {
                                     if (startTime != null) {
                                         builder.put("startTime", startTime);
                                     }
-                                    Object thread = struct.get("eventThread");
-                                    if (thread != null) {
-                                        builder.put("eventThread", thread);
-                                    }
+                                    builder.put("eventThread", struct.get("eventThread"));
                                     return Stream.of(builder.build());
                                 }
                             })
@@ -1881,17 +1917,13 @@ public class JFREventCombiner extends EventCombiner {
                                                                 var pair =
                                                                         (Map<Object, Object>) item;
                                                                 var stackTrace = pair.get("key");
-                                                                if (stackTrace != null) {
-                                                                    builder.put(
-                                                                            "objectClass",
-                                                                            objectClass,
-                                                                            "stackTrace",
-                                                                            stackTrace);
-                                                                } else {
-                                                                    builder.put(
-                                                                            "objectClass",
-                                                                            objectClass);
-                                                                }
+                                                                // a null stack trace must
+                                                                // reset the builder
+                                                                builder.put(
+                                                                        "objectClass",
+                                                                        objectClass,
+                                                                        "stackTrace",
+                                                                        stackTrace);
                                                                 Object threadOrWeights =
                                                                         pair.get("value");
                                                                 if (hasEventThreadLevel) {
@@ -1908,13 +1940,10 @@ public class JFREventCombiner extends EventCombiner {
                                                                                                         thread =
                                                                                                                 te
                                                                                                                         .getKey();
-                                                                                                if (thread
-                                                                                                        != null) {
-                                                                                                    builder
-                                                                                                            .put(
-                                                                                                                    "eventThread",
-                                                                                                                    thread);
-                                                                                                }
+                                                                                                builder
+                                                                                                        .put(
+                                                                                                                "eventThread",
+                                                                                                                thread);
                                                                                                 return emitWeights(
                                                                                                         builder,
                                                                                                         te
@@ -1991,7 +2020,7 @@ public class JFREventCombiner extends EventCombiner {
                                             basicJFRWriter.getTypeCached(
                                                     eventType.getField("type")),
                             e -> e.getString("type")),
-                    new SingleValue<>(refEntry),
+                    new ArrayValue<>(refEntry),
                     map -> new ArrayList<>(map.entrySet()));
         }
     }
@@ -2009,21 +2038,25 @@ public class JFREventCombiner extends EventCombiner {
                 EventBuilder<E, ?> builder) {
             builder.put("gcId").addStandardFieldsIfNeeded();
             return combinedReadEvent.asMapEntryList("type").stream()
-                    .map(
-                            e -> {
-                                builder.put("type", e.getKey());
-                                Object value = e.getValue();
-                                if (value instanceof ReadStruct refEntry) {
-                                    Object startTime = refEntry.get("startTime");
-                                    if (startTime != null) {
-                                        builder.put("startTime", startTime);
-                                    }
-                                    builder.put("count", refEntry.get("count"));
-                                } else {
-                                    builder.put("count", value);
-                                }
-                                return builder.build();
-                            })
+                    .flatMap(
+                            e ->
+                                    observations(e.getValue()).stream()
+                                            .map(
+                                                    value -> {
+                                                        builder.put("type", e.getKey());
+                                                        if (value instanceof ReadStruct refEntry) {
+                                                            Object startTime =
+                                                                    refEntry.get("startTime");
+                                                            if (startTime != null) {
+                                                                builder.put("startTime", startTime);
+                                                            }
+                                                            builder.put(
+                                                                    "count", refEntry.get("count"));
+                                                        } else {
+                                                            builder.put("count", value);
+                                                        }
+                                                        return builder.build();
+                                                    }))
                     .toList();
         }
     }
@@ -2241,6 +2274,25 @@ public class JFREventCombiner extends EventCombiner {
         }
 
         @Override
+        public @Nullable Object createSessionState() {
+            return new HashMap<Object, Long>();
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <E> List<E> reconstitute(
+                StructType<?, ?> resultEventType,
+                ReadStruct combinedReadEvent,
+                EventBuilder<E, ?> builder,
+                @Nullable Object sessionState) {
+            return reconstituteWithState(
+                    resultEventType,
+                    combinedReadEvent,
+                    builder,
+                    (Map<Object, Long>) Objects.requireNonNull(sessionState));
+        }
+
+        @Override
         public Reconstitutor<ZStatisticsCombiner, ReadStruct> createReadStructReconstitutor(
                 TypeCollection typeCollection) {
             Map<Object, Long> prevValueById = new HashMap<>();
@@ -2329,6 +2381,8 @@ public class JFREventCombiner extends EventCombiner {
         @SuppressWarnings({"unchecked", "rawtypes"})
         private static MapValue<RecordedEvent, ?, ?> createValueDefinition(
                 BasicJFRWriter basicJFRWriter) {
+            // every row of an object class is kept (a GC id can report a class more than once, at
+            // different times and from different threads): start time, thread, count, total size
             var countAndSize =
                     new MapPartValue<RecordedEvent, RecordedEvent>(
                             "countAndSize",
@@ -2337,27 +2391,33 @@ public class JFREventCombiner extends EventCombiner {
                                             basicJFRWriter
                                                     .getOutputStream()
                                                     .writeAndStoreType(
-                                                            id ->
-                                                                    new StructType<
-                                                                            RecordedEvent,
-                                                                            ReadStruct>(
-                                                                            id,
-                                                                            "ObjectCountData",
-                                                                            List.of(
-                                                                                    basicJFRWriter
-                                                                                            .eventFieldToField(
-                                                                                                    eventType
-                                                                                                            .getField(
-                                                                                                                    "count"),
-                                                                                                    true),
-                                                                                    basicJFRWriter
-                                                                                            .eventFieldToField(
-                                                                                                    eventType
-                                                                                                            .getField(
-                                                                                                                    "totalSize"),
-                                                                                                    true)))),
+                                                            id -> {
+                                                                List<Field<RecordedEvent, ?, ?>>
+                                                                        fields = new ArrayList<>();
+                                                                for (String name :
+                                                                        List.of(
+                                                                                "startTime",
+                                                                                "eventThread",
+                                                                                "count",
+                                                                                "totalSize")) {
+                                                                    if (eventType.getField(name)
+                                                                            != null) {
+                                                                        fields.add(
+                                                                                basicJFRWriter
+                                                                                        .eventFieldToField(
+                                                                                                eventType
+                                                                                                        .getField(
+                                                                                                                name),
+                                                                                                true));
+                                                                    }
+                                                                }
+                                                                return new StructType<
+                                                                        RecordedEvent, ReadStruct>(
+                                                                        id,
+                                                                        "ObjectCountData",
+                                                                        fields);
+                                                            }),
                             e -> e);
-
             return new MapValue<>(
                     new MapPartValue<>(
                             "objectClass",
@@ -2366,12 +2426,13 @@ public class JFREventCombiner extends EventCombiner {
                                             basicJFRWriter.getTypeCached(
                                                     eventType.getField("objectClass")),
                             e -> e.getValue("objectClass")),
-                    new SingleValue<>(countAndSize),
+                    new ArrayValue<>(countAndSize),
                     map -> new ArrayList<>(map.entrySet()));
         }
     }
 
     static class ObjectCountReconstitutor extends AbstractReconstitutor<ObjectCountCombiner> {
+
         public ObjectCountReconstitutor(String eventTypeName) {
             super(eventTypeName);
         }
@@ -2383,14 +2444,32 @@ public class JFREventCombiner extends EventCombiner {
                 EventBuilder<E, ?> builder) {
             builder.put("gcId").addStandardFieldsIfNeeded();
             return combinedReadEvent.asMapEntryList("objectClass").stream()
-                    .map(
-                            e -> {
-                                ReadStruct data = (ReadStruct) e.getValue();
-                                return builder.put("objectClass", e.getKey())
-                                        .put("count", data.get("count"))
-                                        .put("totalSize", data.get("totalSize"))
-                                        .build();
-                            })
+                    .flatMap(
+                            e ->
+                                    observations(e.getValue()).stream()
+                                            .map(
+                                                    value -> {
+                                                        ReadStruct data = (ReadStruct) value;
+                                                        builder.put("objectClass", e.getKey());
+                                                        if (data.get("startTime") != null) {
+                                                            builder.put(
+                                                                    "startTime",
+                                                                    data.get("startTime"));
+                                                        }
+                                                        // a row without a thread has none, it
+                                                        // does not get the previous row's
+                                                        builder.put(
+                                                                "eventThread",
+                                                                data.hasField("eventThread")
+                                                                        ? data.get("eventThread")
+                                                                        : null);
+                                                        return builder.put(
+                                                                        "count", data.get("count"))
+                                                                .put(
+                                                                        "totalSize",
+                                                                        data.get("totalSize"))
+                                                                .build();
+                                                    }))
                     .toList();
         }
     }
@@ -2501,6 +2580,17 @@ public class JFREventCombiner extends EventCombiner {
                                                                                                 .getField(
                                                                                                         "humongousChunksTotalSize"),
                                                                                         true));
+                                                                if (eventType.getField(
+                                                                                "eventThread")
+                                                                        != null) {
+                                                                    fields.add(
+                                                                            basicJFRWriter
+                                                                                    .eventFieldToField(
+                                                                                            eventType
+                                                                                                    .getField(
+                                                                                                            "eventThread"),
+                                                                                            true));
+                                                                }
                                                                 return new StructType<
                                                                         RecordedEvent, ReadStruct>(
                                                                         id,
@@ -2514,12 +2604,13 @@ public class JFREventCombiner extends EventCombiner {
             return new MapValue<>(
                     new MapPartValue<>(
                             "whenAndType",
-                            (out, eventType) -> out.writeAndStoreType(VarIntType::new),
-                            e ->
-                                    (long)
-                                            (e.getString("when").hashCode() * 31
-                                                    + e.getString("metadataType").hashCode())),
-                    new SingleValue<>(chunkData),
+                            (out, eventType) ->
+                                    (CondensedType<String, String>)
+                                            basicJFRWriter.getTypeCached(
+                                                    eventType.getField("when")),
+                            // the full key: a 32-bit hash of it can collide
+                            e -> e.getString("when") + "\u0000" + e.getString("metadataType")),
+                    new ArrayValue<>(chunkData),
                     map -> new ArrayList<>(map.entrySet()));
         }
     }
@@ -2537,13 +2628,20 @@ public class JFREventCombiner extends EventCombiner {
                 EventBuilder<E, ?> builder) {
             builder.put("gcId").addStandardFieldsIfNeeded();
             return combinedReadEvent.asMapEntryList("whenAndType").stream()
+                    .flatMap(e -> observations(e.getValue()).stream())
                     .map(
-                            e -> {
-                                ReadStruct data = (ReadStruct) e.getValue();
+                            value -> {
+                                ReadStruct data = (ReadStruct) value;
                                 Object startTime = data.get("startTime");
                                 if (startTime != null) {
                                     builder.put("startTime", startTime);
                                 }
+                                // a row without a thread must not get the previous row's
+                                builder.put(
+                                        "eventThread",
+                                        data.hasField("eventThread")
+                                                ? data.get("eventThread")
+                                                : null);
                                 return builder.put("when", data.get("when"))
                                         .put("metadataType", data.get("metadataType"))
                                         .put("specializedChunks", data.get("specializedChunks"))
@@ -2572,7 +2670,8 @@ public class JFREventCombiner extends EventCombiner {
      * Combines GCHeapSummary, G1HeapSummary, MetaspaceSummary, and PSHeapSummary per GC id.
      *
      * <p>Each of these event types fires exactly twice per GC (Before + After). This combiner
-     * groups the pair by gcId using {@code when} as the map key, reducing 2 events → 1 (lossless).
+     * groups the observations by gcId and {@code when}, a list per key (a GC id can report a phase
+     * more than once), with the event thread of each observation.
      */
     static class GCHeapSummaryPairCombiner extends GCIdBasedCombiner {
 
@@ -2602,7 +2701,6 @@ public class JFREventCombiner extends EventCombiner {
                                                                 var skipFields =
                                                                         Set.of(
                                                                                 "gcId",
-                                                                                "eventThread",
                                                                                 "when",
                                                                                 "duration",
                                                                                 "stackTrace");
@@ -2632,7 +2730,7 @@ public class JFREventCombiner extends EventCombiner {
                                             basicJFRWriter.getTypeCached(
                                                     eventType.getField("when")),
                             e -> e.getString("when")),
-                    new SingleValue<>(payloadEntry),
+                    new ArrayValue<>(payloadEntry),
                     map -> new ArrayList<>(map.entrySet()));
         }
     }
@@ -2651,15 +2749,23 @@ public class JFREventCombiner extends EventCombiner {
                 EventBuilder<E, ?> builder) {
             builder.put("gcId").addStandardFieldsIfNeeded();
             return combinedReadEvent.asMapEntryList("when").stream()
-                    .map(
-                            e -> {
-                                builder.put("when", e.getKey());
-                                ReadStruct payload = (ReadStruct) e.getValue();
-                                for (String fieldName : payload.getType().getFieldNames()) {
-                                    builder.put(fieldName, payload.get(fieldName));
-                                }
-                                return builder.build();
-                            })
+                    .flatMap(
+                            e ->
+                                    observations(e.getValue()).stream()
+                                            .map(
+                                                    value -> {
+                                                        builder.put("when", e.getKey());
+                                                        ReadStruct payload = (ReadStruct) value;
+                                                        // a row without a thread has none
+                                                        builder.put("eventThread", null);
+                                                        for (String fieldName :
+                                                                payload.getType().getFieldNames()) {
+                                                            builder.put(
+                                                                    fieldName,
+                                                                    payload.get(fieldName));
+                                                        }
+                                                        return builder.build();
+                                                    }))
                     .toList();
         }
     }

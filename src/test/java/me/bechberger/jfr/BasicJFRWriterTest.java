@@ -58,7 +58,7 @@ public class BasicJFRWriterTest {
             assertNotNull(teType, "TestEvent type not found");
             assertEquals("TestEvent", teType.getName());
             assertEquals(
-                    "[\"Label\",\"Description\",[[\"jdk.jfr.Name\",[\"TestEvent\"]],[\"jdk.jfr.Label\",[\"Label\"]],[\"jdk.jfr.Description\",[\"Description\"]]]]",
+                    "[\"Label\",\"Description\",[[\"jdk.jfr.Name\",[\"TestEvent\"]],[\"jdk.jfr.Label\",[\"Label\"]],[\"jdk.jfr.Description\",[\"Description\"]]],\"event\"]",
                     teType.getDescription());
             assertInstanceOf(StructType.class, teType, "TestEvent is not a struct type");
             // check that the type for TestEvent has a field named "stackTrace"

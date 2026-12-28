@@ -359,6 +359,37 @@ public record Configuration(
         }
     }
 
+    /**
+     * Does this configuration keep every observation and every value as recorded? True if no flag
+     * that reduces data (rounding, reducing stack traces, aggregating or dropping events) is set,
+     * whatever the configuration is named. Decides if periodic events are deduplicated and if the
+     * combiners that cannot keep every observation of a type (several summaries per GC id) run.
+     */
+    public boolean isLossless() {
+        return timeStampTicksPerSecond == 1_000_000_000L
+                && durationTicksPerSecond == 1_000_000_000L
+                && !memoryAsBFloat16
+                && maxStackTraceDepth == -1
+                && !combinePLABPromotionEvents
+                && !combineObjectAllocationSampleEvents
+                && !sumObjectSizes
+                && !ignoreZeroSizedTenuredAges
+                && !ignoreTooShortGCPauses
+                && !removeBCIAndLineNumberFromStackFrames
+                && !removeTypeInformationFromStackFrames
+                && !removeUnnecessaryAddresses
+                && !combineExceptionEvents
+                && !combineG1HeapRegionTypeChangeEvents
+                && !combineBlockingEvents
+                && !combineExecutionSampleEvents
+                && !dropGCWorkerThreadFromGCPhaseParallel
+                && !aggregateGCPhaseParallelStats
+                && !dropStartTimeFromGCPhaseParallelEntries
+                && (collapseInternalFramesPrefixes == null
+                        || collapseInternalFramesPrefixes.isEmpty())
+                && (collapseAppFramesPrefixes == null || collapseAppFramesPrefixes.isEmpty());
+    }
+
     public boolean eventCombinersEnabled() {
         return combinePLABPromotionEvents
                 || combineObjectAllocationSampleEvents

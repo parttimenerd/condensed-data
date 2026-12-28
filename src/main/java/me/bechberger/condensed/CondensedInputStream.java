@@ -124,10 +124,17 @@ public class CondensedInputStream extends InputStream {
         if (footerSentinelSeen) {
             return null;
         }
-        int typeId = (int) readUnsignedVarintOrEnd();
-        if (typeId == -1) {
+        long typeIdLong = readUnsignedVarintOrEnd();
+        if (typeIdLong == -1) {
             return null;
         }
+        if (typeIdLong < 0 || typeIdLong > Integer.MAX_VALUE) {
+            throw new RIOException.UnexpectedEOFException(
+                    new RIOException(
+                            "Invalid message type id: " + Long.toUnsignedString(typeIdLong)),
+                    true);
+        }
+        int typeId = (int) typeIdLong;
         // Footer sentinel: stop reading here (the remaining bytes are the compressed footer blob)
         if (typeId == CJFRFooter.FOOTER_TYPE_ID) {
             footerSentinelSeen = true;
@@ -186,9 +193,8 @@ public class CondensedInputStream extends InputStream {
         }
         startStringRead = true;
         int version = (int) readUnsignedVarint();
-        if (version > Constants.VERSION) {
-            throw new RIOException.UnsupportedFormatVersionException(version, Constants.VERSION);
-        }
+        // the one place that knows the readable versions (and their adapters)
+        FormatVersions.adapterFor(version);
         String generatorName = readString();
         String generatorVersion = readString();
         String generatorConfiguration = readString();
@@ -425,8 +431,11 @@ public class CondensedInputStream extends InputStream {
                 statistic.record(1);
             }
             return result;
+        } catch (java.io.EOFException e) {
+            return -1; // a stream that ends inside its framing: end of stream
         } catch (IOException e) {
-            return -1; // end of stream
+            // a storage failure is not the end of the stream: report it as damaged data
+            throw new RIOException.UnexpectedEOFException(e, true);
         } catch (LZ4Exception e) {
             // the LZ4 frame decoder reports a truncated (or corrupt) frame with an unchecked
             // exception: report it like any other early end, so readers can keep the events read

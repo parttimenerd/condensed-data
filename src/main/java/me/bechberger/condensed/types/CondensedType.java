@@ -140,7 +140,12 @@ public abstract class CondensedType<T, R> {
         assert embedding == EmbeddingType.REFERENCE
                 || embedding == EmbeddingType.REFERENCE_PER_TYPE;
         ReadingCaches caches = in.getUniverse().getReadingCaches();
-        var index = (int) in.readUnsignedVarint();
+        long rawIndex = in.readUnsignedVarint();
+        if (rawIndex < 0 || rawIndex > Integer.MAX_VALUE) {
+            throw new me.bechberger.condensed.RIOException(
+                    "Invalid reference token: " + Long.toUnsignedString(rawIndex));
+        }
+        var index = (int) rawIndex;
         switch (index) {
             case 0 -> {
                 return -1;

@@ -33,6 +33,7 @@ public class JFREventTypedValueCombiner {
             var condensedType = jfrWriter.getCondensedType(getEventTypeName());
             ReadStruct reconstructed =
                     new ReadStruct(checkType(condensedType), new HashMap<>(getMap()));
+            jfrWriter.trackEventEnd(reconstructed);
             return jfrWriter.fromReadStruct(reconstructed);
         }
 
@@ -51,6 +52,8 @@ public class JFREventTypedValueCombiner {
             Reconstitutor<C, TypedValue> createTypedValueReconstitutor(
                     JFREventCombiner.AbstractReconstitutor<C> reconstitutor,
                     WritingJFRReader jfrWriter) {
+        // state of this inflation session (the reconstitutor is shared between sessions)
+        Object sessionState = reconstitutor.createSessionState();
         return new Reconstitutor<>() {
             @Override
             public List<String> getEventTypeNames() {
@@ -66,7 +69,8 @@ public class JFREventTypedValueCombiner {
                         new TypedValueEventBuilder(
                                 combinedReadEvent,
                                 reconstitutor.getEventTypeNames().get(0),
-                                jfrWriter));
+                                jfrWriter),
+                        sessionState);
             }
         };
     }

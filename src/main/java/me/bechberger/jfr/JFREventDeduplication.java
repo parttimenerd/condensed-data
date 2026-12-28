@@ -100,11 +100,12 @@ public class JFREventDeduplication extends EventDeduplication {
     }
 
     /**
-     * The "lossless" preset promises that every event with a distinct timestamp survives a
-     * condense→inflate roundtrip, so it must not deduplicate periodic time-series observations.
+     * A lossless configuration (see {@link Configuration#isLossless()}, not its name) promises that
+     * every event with a distinct timestamp survives a condense→inflate roundtrip, so it must not
+     * deduplicate periodic time-series observations.
      */
     private static boolean isLosslessPreset(Configuration configuration) {
-        return configuration != null && "lossless".equals(configuration.name());
+        return configuration != null && configuration.isLossless();
     }
 
     private void registerPeriodicTimeSeries() {

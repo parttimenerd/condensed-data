@@ -472,6 +472,12 @@ public class Universe {
                             type, k -> new ReadingCachePerTypePerEmbeddingType<>());
         }
 
+        /** Drops all cached values: for a stream that is read to its end */
+        public void clear() {
+            caches.clear();
+            embeddingCaches.clear();
+        }
+
         public <T, R> int put(CondensedType<T, R> type, Supplier<R> reader) {
             return getCache(type).put(reader);
         }

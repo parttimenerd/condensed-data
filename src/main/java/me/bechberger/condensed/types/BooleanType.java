@@ -28,7 +28,11 @@ public class BooleanType extends CondensedType<Boolean, Boolean> {
 
     @Override
     public Boolean readFrom(CondensedInputStream in) {
-        return in.read() != 0;
+        int b = in.read();
+        if (b < 0) {
+            throw new me.bechberger.condensed.RIOException.UnexpectedEOFException();
+        }
+        return b != 0;
     }
 
     @Override

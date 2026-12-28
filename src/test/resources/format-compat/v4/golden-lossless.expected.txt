@@ -1,0 +1,82 @@
+cd.Golden {bytes=1024, duration=PT0.0007795S, elapsed=PT0S, eventThread={group={name=main, parent=<jdk.types.ThreadGroup>}, javaName=main, javaThreadId=3, osName=main, osThreadId=5123, virtual=false}, flag=true, number=9223372036854775807, percent=0.0, ratio=0.0, small=0, stackTrace={frames=[<jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, ... 64 in all], truncated=true}, startTime=2026-12-28T11:03:23.223824417Z, text=golden 0 é世, unsigned=250, when=2026-01-01T00:00:00Z}
+cd.GoldenPlain {counter=0, duration=PT0S, eventThread={group={name=main, parent=<jdk.types.ThreadGroup>}, javaName=main, javaThreadId=3, osName=main, osThreadId=5123, virtual=false}, label=null, stackTrace={frames=[<jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, ... 64 in all], truncated=true}, startTime=2026-12-28T11:03:23.228928584Z}
+cd.Golden {bytes=2048, duration=PT0.000040625S, elapsed=PT1.5S, eventThread={group={name=main, parent=<jdk.types.ThreadGroup>}, javaName=main, javaThreadId=3, osName=main, osThreadId=5123, virtual=false}, flag=false, number=9223372036854775806, percent=0.1, ratio=0.3333333333333333, small=-1, stackTrace={frames=[<jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, ... 64 in all], truncated=true}, startTime=2026-12-28T11:03:23.228988625Z, text=golden 1 é世, unsigned=251, when=2026-01-01T00:00:01Z}
+cd.GoldenPlain {counter=1, duration=PT0S, eventThread={group={name=main, parent=<jdk.types.ThreadGroup>}, javaName=main, javaThreadId=3, osName=main, osThreadId=5123, virtual=false}, label=plain, stackTrace={frames=[<jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, ... 64 in all], truncated=true}, startTime=2026-12-28T11:03:23.229091667Z}
+cd.Golden {bytes=4096, duration=PT0.00001875S, elapsed=PT3S, eventThread={group={name=main, parent=<jdk.types.ThreadGroup>}, javaName=main, javaThreadId=3, osName=main, osThreadId=5123, virtual=false}, flag=true, number=9223372036854775805, percent=0.2, ratio=0.6666666666666666, small=-2, stackTrace={frames=[<jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, ... 64 in all], truncated=true}, startTime=2026-12-28T11:03:23.229106542Z, text=golden 2 é世, unsigned=252, when=2026-01-01T00:00:02Z}
+cd.GoldenPlain {counter=4, duration=PT0S, eventThread={group={name=main, parent=<jdk.types.ThreadGroup>}, javaName=main, javaThreadId=3, osName=main, osThreadId=5123, virtual=false}, label=null, stackTrace={frames=[<jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, ... 64 in all], truncated=true}, startTime=2026-12-28T11:03:23.229138584Z}
+cd.Golden {bytes=8192, duration=PT0.000002792S, elapsed=PT4.5S, eventThread={group={name=main, parent=<jdk.types.ThreadGroup>}, javaName=main, javaThreadId=3, osName=main, osThreadId=5123, virtual=false}, flag=false, number=9223372036854775804, percent=0.3, ratio=1.0, small=-3, stackTrace={frames=[<jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, ... 64 in all], truncated=true}, startTime=2026-12-28T11:03:23.229149542Z, text=golden 3 é世, unsigned=253, when=2026-01-01T00:00:03Z}
+cd.GoldenPlain {counter=9, duration=PT0S, eventThread={group={name=main, parent=<jdk.types.ThreadGroup>}, javaName=main, javaThreadId=3, osName=main, osThreadId=5123, virtual=false}, label=plain, stackTrace={frames=[<jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, ... 64 in all], truncated=true}, startTime=2026-12-28T11:03:23.229164667Z}
+cd.Golden {bytes=16384, duration=PT0.00000175S, elapsed=PT6S, eventThread={group={name=main, parent=<jdk.types.ThreadGroup>}, javaName=main, javaThreadId=3, osName=main, osThreadId=5123, virtual=false}, flag=true, number=9223372036854775803, percent=0.4, ratio=1.3333333333333333, small=-4, stackTrace={frames=[<jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, ... 64 in all], truncated=true}, startTime=2026-12-28T11:03:23.229171459Z, text=golden 4 é世, unsigned=254, when=2026-01-01T00:00:04Z}
+cd.GoldenPlain {counter=16, duration=PT0S, eventThread={group={name=main, parent=<jdk.types.ThreadGroup>}, javaName=main, javaThreadId=3, osName=main, osThreadId=5123, virtual=false}, label=null, stackTrace={frames=[<jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, ... 64 in all], truncated=true}, startTime=2026-12-28T11:03:23.229186667Z}
+cd.Golden {bytes=32768, duration=PT0.0000015S, elapsed=PT7.5S, eventThread={group={name=main, parent=<jdk.types.ThreadGroup>}, javaName=main, javaThreadId=3, osName=main, osThreadId=5123, virtual=false}, flag=false, number=9223372036854775802, percent=0.5, ratio=1.6666666666666667, small=-5, stackTrace={frames=[<jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, ... 64 in all], truncated=true}, startTime=2026-12-28T11:03:23.229192042Z, text=golden 5 é世, unsigned=255, when=2026-01-01T00:00:05Z}
+cd.GoldenPlain {counter=25, duration=PT0S, eventThread={group={name=main, parent=<jdk.types.ThreadGroup>}, javaName=main, javaThreadId=3, osName=main, osThreadId=5123, virtual=false}, label=plain, stackTrace={frames=[<jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, <jdk.types.StackFrame>, ... 64 in all], truncated=true}, startTime=2026-12-28T11:03:23.229288792Z}
+jdk.GarbageCollection {cause=G1 Evacuation Pause, duration=PT0.002627125S, eventThread={group=null, javaName=null, javaThreadId=0, osName=VM Thread, osThreadId=19459, virtual=false}, gcId=0, longestPause=PT0.002627125S, name=G1New, startTime=2026-12-28T11:03:23.215591375Z, sumOfPauses=PT0.002627125S}
+jdk.GarbageCollection {cause=System.gc(), duration=PT0.006529375S, eventThread={group=null, javaName=null, javaThreadId=0, osName=VM Thread, osThreadId=19459, virtual=false}, gcId=1, longestPause=PT0.006529375S, name=G1Full, startTime=2026-12-28T11:03:23.229400375Z, sumOfPauses=PT0.006529375S}
+jdk.GarbageCollection {cause=System.gc(), duration=PT0.01029475S, eventThread={group=null, javaName=null, javaThreadId=0, osName=VM Thread, osThreadId=19459, virtual=false}, gcId=2, longestPause=PT0.01029475S, name=G1Full, startTime=2026-12-28T11:03:23.236057500Z, sumOfPauses=PT0.01029475S}
+jdk.GCHeapSummary {gcId=0, heapSpace={committedEnd=488913240064, committedSize=813694976, reservedEnd=500984446976, reservedSize=12884901888, start=488099545088}, heapUsed=51427808, startTime=2026-12-28T11:03:23.215592709Z, when=Before GC}
+jdk.GCHeapSummary {gcId=0, heapSpace={committedEnd=488913240064, committedSize=813694976, reservedEnd=500984446976, reservedSize=12884901888, start=488099545088}, heapUsed=6868896, startTime=2026-12-28T11:03:23.218218084Z, when=After GC}
+jdk.GCHeapSummary {gcId=1, heapSpace={committedEnd=488913240064, committedSize=813694976, reservedEnd=500984446976, reservedSize=12884901888, start=488099545088}, heapUsed=6868896, startTime=2026-12-28T11:03:23.229401542Z, when=Before GC}
+jdk.GCHeapSummary {gcId=1, heapSpace={committedEnd=488158265344, committedSize=58720256, reservedEnd=500984446976, reservedSize=12884901888, start=488099545088}, heapUsed=6462200, startTime=2026-12-28T11:03:23.235929209Z, when=After GC}
+jdk.GCHeapSummary {gcId=2, heapSpace={committedEnd=488158265344, committedSize=58720256, reservedEnd=500984446976, reservedSize=12884901888, start=488099545088}, heapUsed=6462200, startTime=2026-12-28T11:03:23.236057625Z, when=Before GC}
+jdk.GCHeapSummary {gcId=2, heapSpace={committedEnd=488133099520, committedSize=33554432, reservedEnd=500984446976, reservedSize=12884901888, start=488099545088}, heapUsed=6461928, startTime=2026-12-28T11:03:23.246351917Z, when=After GC}
+jdk.GCPhasePause {duration=PT0.002627125S, eventThread={group=null, javaName=null, javaThreadId=0, osName=VM Thread, osThreadId=19459, virtual=false}, gcId=0, name=GC Pause, startTime=2026-12-28T11:03:23.215591375Z}
+jdk.GCPhasePause {duration=PT0.006529375S, eventThread={group=null, javaName=null, javaThreadId=0, osName=VM Thread, osThreadId=19459, virtual=false}, gcId=1, name=GC Pause, startTime=2026-12-28T11:03:23.229400375Z}
+jdk.GCPhasePause {duration=PT0.01029475S, eventThread={group=null, javaName=null, javaThreadId=0, osName=VM Thread, osThreadId=19459, virtual=false}, gcId=2, name=GC Pause, startTime=2026-12-28T11:03:23.236057500Z}
+jdk.GCPhasePauseLevel1 {duration=PT0.000000042S, eventThread={group=null, javaName=null, javaThreadId=0, osName=VM Thread, osThreadId=19459, virtual=false}, gcId=0, name=Notify and keep alive finalizable, startTime=2026-12-28T11:03:23.218029500Z}
+jdk.GCPhasePauseLevel1 {duration=PT0.000008291S, eventThread={group=null, javaName=null, javaThreadId=0, osName=VM Thread, osThreadId=19459, virtual=false}, gcId=0, name=Notify PhantomReferences, startTime=2026-12-28T11:03:23.218029584Z}
+jdk.GCPhasePauseLevel1 {duration=PT0.000065125S, eventThread={group=null, javaName=null, javaThreadId=0, osName=VM Thread, osThreadId=19459, virtual=false}, gcId=0, name=Notify Soft/WeakReferences, startTime=2026-12-28T11:03:23.217964292Z}
+jdk.GCPhasePauseLevel1 {duration=PT0.000073041S, eventThread={group=null, javaName=null, javaThreadId=0, osName=VM Thread, osThreadId=19459, virtual=false}, gcId=1, name=Phase 5: Reset Metadata, startTime=2026-12-28T11:03:23.234319584Z}
+jdk.GCPhasePauseLevel1 {duration=PT0.000684416S, eventThread={group=null, javaName=null, javaThreadId=0, osName=VM Thread, osThreadId=19459, virtual=false}, gcId=1, name=Phase 2: Prepare compaction, startTime=2026-12-28T11:03:23.231351334Z}
+jdk.GCPhasePauseLevel1 {duration=PT0.001898458S, eventThread={group=null, javaName=null, javaThreadId=0, osName=VM Thread, osThreadId=19459, virtual=false}, gcId=1, name=Phase 1: Mark live objects, startTime=2026-12-28T11:03:23.229452667Z}
+jdk.GCPhasePauseLevel1 {duration=PT0.000997208S, eventThread={group=null, javaName=null, javaThreadId=0, osName=VM Thread, osThreadId=19459, virtual=false}, gcId=1, name=Phase 3: Adjust pointers, startTime=2026-12-28T11:03:23.232035834Z}
+jdk.GCPhasePauseLevel1 {duration=PT0.001286334S, eventThread={group=null, javaName=null, javaThreadId=0, osName=VM Thread, osThreadId=19459, virtual=false}, gcId=1, name=Phase 4: Compact heap, startTime=2026-12-28T11:03:23.233033125Z}
+jdk.GCPhasePauseLevel1 {duration=PT0.000039S, eventThread={group=null, javaName=null, javaThreadId=0, osName=VM Thread, osThreadId=19459, virtual=false}, gcId=2, name=Phase 5: Reset Metadata, startTime=2026-12-28T11:03:23.246025834Z}
+jdk.GCPhasePauseLevel1 {duration=PT0.001080666S, eventThread={group=null, javaName=null, javaThreadId=0, osName=VM Thread, osThreadId=19459, virtual=false}, gcId=2, name=Phase 2: Prepare compaction, startTime=2026-12-28T11:03:23.240367959Z}
+jdk.GCPhasePauseLevel1 {duration=PT0.004297833S, eventThread={group=null, javaName=null, javaThreadId=0, osName=VM Thread, osThreadId=19459, virtual=false}, gcId=2, name=Phase 1: Mark live objects, startTime=2026-12-28T11:03:23.236069792Z}
+jdk.GCPhasePauseLevel1 {duration=PT0.0026635S, eventThread={group=null, javaName=null, javaThreadId=0, osName=VM Thread, osThreadId=19459, virtual=false}, gcId=2, name=Phase 3: Adjust pointers, startTime=2026-12-28T11:03:23.241448709Z}
+jdk.GCPhasePauseLevel1 {duration=PT0.001913292S, eventThread={group=null, javaName=null, javaThreadId=0, osName=VM Thread, osThreadId=19459, virtual=false}, gcId=2, name=Phase 4: Compact heap, startTime=2026-12-28T11:03:23.244112250Z}
+jdk.TenuringDistribution {age=1, gcId=0, size=5456688, startTime=2026-12-28T11:03:23.218208292Z}
+jdk.TenuringDistribution {age=2, gcId=0, size=0, startTime=2026-12-28T11:03:23.218208917Z}
+jdk.TenuringDistribution {age=3, gcId=0, size=0, startTime=2026-12-28T11:03:23.218209042Z}
+jdk.TenuringDistribution {age=4, gcId=0, size=0, startTime=2026-12-28T11:03:23.218209084Z}
+jdk.TenuringDistribution {age=5, gcId=0, size=0, startTime=2026-12-28T11:03:23.218209125Z}
+jdk.TenuringDistribution {age=6, gcId=0, size=0, startTime=2026-12-28T11:03:23.218209167Z}
+jdk.TenuringDistribution {age=7, gcId=0, size=0, startTime=2026-12-28T11:03:23.218209167Z}
+jdk.TenuringDistribution {age=8, gcId=0, size=0, startTime=2026-12-28T11:03:23.218209209Z}
+jdk.TenuringDistribution {age=9, gcId=0, size=0, startTime=2026-12-28T11:03:23.218209250Z}
+jdk.TenuringDistribution {age=10, gcId=0, size=0, startTime=2026-12-28T11:03:23.218209334Z}
+jdk.TenuringDistribution {age=11, gcId=0, size=0, startTime=2026-12-28T11:03:23.218209375Z}
+jdk.TenuringDistribution {age=12, gcId=0, size=0, startTime=2026-12-28T11:03:23.218209417Z}
+jdk.TenuringDistribution {age=13, gcId=0, size=0, startTime=2026-12-28T11:03:23.218209417Z}
+jdk.TenuringDistribution {age=14, gcId=0, size=0, startTime=2026-12-28T11:03:23.218209459Z}
+jdk.TenuringDistribution {age=15, gcId=0, size=0, startTime=2026-12-28T11:03:23.218209500Z}
+jdk.TenuringDistribution {age=1, gcId=1, size=5456688, startTime=2026-12-28T11:03:23.235919709Z}
+jdk.TenuringDistribution {age=2, gcId=1, size=0, startTime=2026-12-28T11:03:23.235920459Z}
+jdk.TenuringDistribution {age=3, gcId=1, size=0, startTime=2026-12-28T11:03:23.235920584Z}
+jdk.TenuringDistribution {age=4, gcId=1, size=0, startTime=2026-12-28T11:03:23.235920625Z}
+jdk.TenuringDistribution {age=5, gcId=1, size=0, startTime=2026-12-28T11:03:23.235920667Z}
+jdk.TenuringDistribution {age=6, gcId=1, size=0, startTime=2026-12-28T11:03:23.235920667Z}
+jdk.TenuringDistribution {age=7, gcId=1, size=0, startTime=2026-12-28T11:03:23.235920792Z}
+jdk.TenuringDistribution {age=8, gcId=1, size=0, startTime=2026-12-28T11:03:23.235920834Z}
+jdk.TenuringDistribution {age=9, gcId=1, size=0, startTime=2026-12-28T11:03:23.235920834Z}
+jdk.TenuringDistribution {age=10, gcId=1, size=0, startTime=2026-12-28T11:03:23.235920875Z}
+jdk.TenuringDistribution {age=11, gcId=1, size=0, startTime=2026-12-28T11:03:23.235920917Z}
+jdk.TenuringDistribution {age=12, gcId=1, size=0, startTime=2026-12-28T11:03:23.235920959Z}
+jdk.TenuringDistribution {age=13, gcId=1, size=0, startTime=2026-12-28T11:03:23.235920959Z}
+jdk.TenuringDistribution {age=14, gcId=1, size=0, startTime=2026-12-28T11:03:23.235921Z}
+jdk.TenuringDistribution {age=15, gcId=1, size=0, startTime=2026-12-28T11:03:23.235921Z}
+jdk.TenuringDistribution {age=1, gcId=2, size=5456688, startTime=2026-12-28T11:03:23.246340375Z}
+jdk.TenuringDistribution {age=2, gcId=2, size=0, startTime=2026-12-28T11:03:23.246341125Z}
+jdk.TenuringDistribution {age=3, gcId=2, size=0, startTime=2026-12-28T11:03:23.246341209Z}
+jdk.TenuringDistribution {age=4, gcId=2, size=0, startTime=2026-12-28T11:03:23.246341292Z}
+jdk.TenuringDistribution {age=5, gcId=2, size=0, startTime=2026-12-28T11:03:23.246341292Z}
+jdk.TenuringDistribution {age=6, gcId=2, size=0, startTime=2026-12-28T11:03:23.246341375Z}
+jdk.TenuringDistribution {age=7, gcId=2, size=0, startTime=2026-12-28T11:03:23.246341417Z}
+jdk.TenuringDistribution {age=8, gcId=2, size=0, startTime=2026-12-28T11:03:23.246341417Z}
+jdk.TenuringDistribution {age=9, gcId=2, size=0, startTime=2026-12-28T11:03:23.246341500Z}
+jdk.TenuringDistribution {age=10, gcId=2, size=0, startTime=2026-12-28T11:03:23.246341542Z}
+jdk.TenuringDistribution {age=11, gcId=2, size=0, startTime=2026-12-28T11:03:23.246341584Z}
+jdk.TenuringDistribution {age=12, gcId=2, size=0, startTime=2026-12-28T11:03:23.246341584Z}
+jdk.TenuringDistribution {age=13, gcId=2, size=0, startTime=2026-12-28T11:03:23.246341625Z}
+jdk.TenuringDistribution {age=14, gcId=2, size=0, startTime=2026-12-28T11:03:23.246341667Z}
+jdk.TenuringDistribution {age=15, gcId=2, size=0, startTime=2026-12-28T11:03:23.246341667Z}
