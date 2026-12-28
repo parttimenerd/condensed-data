@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Publishes me.bechberger:condensed-data-reader to Maven Central: the reader classes of the main
+     project (sources of ../src/main/java, the same includes/excludes as the `reader` classifier jar of
+     condensed-data) as a standalone artifact with its own pom, sources and javadoc jars.
+     Release (done by release.py): mvn -f publish-reader/pom.xml -B clean deploy -P release
+     -Dreader.version=<version> -->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>me.bechberger</groupId>
+    <artifactId>condensed-data-reader</artifactId>
+    <version>${reader.version}</version>
+    <packaging>jar</packaging>
+
+    <name>condensed-data-reader</name>
+    <description>Standalone reader library for condensed JFR recordings. No JMC or CLI dependencies.</description>
+    <url>https://github.com/parttimenerd/condensed-data</url>
+    <inceptionYear>2024</inceptionYear>
+
+    <licenses>
+        <license><name>MIT</name><url>https://opensource.org/licenses/MIT</url></license>
+    </licenses>
+    <developers>
+        <developer><id>parttimenerd</id><name>Johannes Bechberger</name><email>me@mostlynerdless.de</email></developer>
+    </developers>
+    <scm>
+        <connection>scm:git:git@github.com:parttimenerd/condensed-data.git</connection>
+        <developerConnection>scm:git:https://github.com/parttimenerd/condensed-data.git</developerConnection>
+        <url>https://github.com/parttimenerd/condensed-data</url>
+    </scm>
+
+    <properties>
+        <!-- the released version, set by release.py; the version of ../pom.xml by default -->
+        <reader.version>0.1.4</reader.version>
+        <maven.compiler.release>21</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <project.build.outputTimestamp>2026-01-01T00:00:00Z</project.build.outputTimestamp>
+    </properties>
+
+    <dependencies>
+        <dependency><groupId>org.jetbrains</groupId><artifactId>annotations</artifactId><version>26.0.2</version></dependency>
+        <dependency><groupId>me.bechberger</groupId><artifactId>femtolz4</artifactId><version>0.3.0</version></dependency>
+        <dependency><groupId>me.bechberger.util</groupId><artifactId>femtojson</artifactId><version>0.4.1</version></dependency>
+        <dependency><groupId>me.bechberger.util</groupId><artifactId>femtocli</artifactId><version>0.5.0</version></dependency>
+        <!-- only to compile the few reader classes that mention JMC types; not a dependency of the reader -->
+        <dependency><groupId>org.openjdk.jmc</groupId><artifactId>flightrecorder.writer</artifactId><version>9.1.2</version><scope>provided</scope></dependency>
+    </dependencies>
+
+    <build>
+        <sourceDirectory>../src/main/java</sourceDirectory>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.15.0</version>
+                <configuration>
+                    <includes>
+                        <include>me/bechberger/condensed/**/*.java</include>
+                        <include>me/bechberger/JFRReader.java</include>
+                        <include>me/bechberger/jfr/**/*.java</include>
+                        <include>me/bechberger/cjfr/**/*.java</include>
+                    </includes>
+                    <excludes>
+                        <exclude>me/bechberger/jfr/WritingJFRReader*.java</exclude>
+                        <exclude>me/bechberger/jfr/TypeUtil*.java</exclude>
+                        <exclude>me/bechberger/jfr/TypedValueUtil*.java</exclude>
+                        <exclude>me/bechberger/jfr/JFREventTypedValueCombiner*.java</exclude>
+                        <exclude>me/bechberger/jfr/JFREventDeduplication*.java</exclude>
+                        <exclude>me/bechberger/jfr/BasicJFRWriter*.java</exclude>
+                        <exclude>me/bechberger/jfr/cli/commands/**/*.java</exclude>
+                        <exclude>me/bechberger/jfr/cli/agent/**/*.java</exclude>
+                        <exclude>me/bechberger/jfr/cli/query/**/*.java</exclude>
+                        <exclude>me/bechberger/jfr/cli/JFRCLI*.java</exclude>
+                        <exclude>me/bechberger/jfr/Benchmark*.java</exclude>
+                    </excludes>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>3.4.2</version>
+                <configuration>
+                    <excludes>
+                        <exclude>me/bechberger/jfr/WritingJFRReader*.class</exclude>
+                        <exclude>me/bechberger/jfr/TypeUtil*.class</exclude>
+                        <exclude>me/bechberger/jfr/TypedValueUtil*.class</exclude>
+                        <exclude>me/bechberger/jfr/JFREventTypedValueCombiner*.class</exclude>
+                        <exclude>me/bechberger/jfr/JFREventDeduplication*.class</exclude>
+                        <exclude>me/bechberger/jfr/BasicJFRWriter*.class</exclude>
+                        <exclude>me/bechberger/jfr/cli/commands/**</exclude>
+                        <exclude>me/bechberger/jfr/cli/agent/**</exclude>
+                        <exclude>me/bechberger/jfr/cli/query/**</exclude>
+                        <exclude>me/bechberger/jfr/cli/JFRCLI*.class</exclude>
+                        <exclude>me/bechberger/jfr/Benchmark*.class</exclude>
+                        <exclude>org/openjdk/**</exclude>
+                        <exclude>me/bechberger/jfr/FastChunkWriter*.class</exclude>
+                    </excludes>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-source-plugin</artifactId>
+                <version>3.3.1</version>
+                <configuration>
+                    <includes>
+                        <include>me/bechberger/condensed/**/*.java</include>
+                        <include>me/bechberger/JFRReader.java</include>
+                        <include>me/bechberger/jfr/**/*.java</include>
+                        <include>me/bechberger/cjfr/**/*.java</include>
+                    </includes>
+                    <excludes>
+                        <exclude>me/bechberger/jfr/WritingJFRReader*.java</exclude>
+                        <exclude>me/bechberger/jfr/TypeUtil*.java</exclude>
+                        <exclude>me/bechberger/jfr/TypedValueUtil*.java</exclude>
+                        <exclude>me/bechberger/jfr/JFREventTypedValueCombiner*.java</exclude>
+                        <exclude>me/bechberger/jfr/JFREventDeduplication*.java</exclude>
+                        <exclude>me/bechberger/jfr/BasicJFRWriter*.java</exclude>
+                        <exclude>me/bechberger/jfr/cli/commands/**/*.java</exclude>
+                        <exclude>me/bechberger/jfr/cli/agent/**/*.java</exclude>
+                        <exclude>me/bechberger/jfr/cli/query/**/*.java</exclude>
+                        <exclude>me/bechberger/jfr/cli/JFRCLI*.java</exclude>
+                        <exclude>me/bechberger/jfr/Benchmark*.java</exclude>
+                    </excludes>
+                </configuration>
+                <executions><execution><id>attach-sources</id><goals><goal>jar-no-fork</goal></goals></execution></executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-javadoc-plugin</artifactId>
+                <version>3.6.3</version>
+                <configuration>
+                    <doclint>none</doclint>
+                    <quiet>true</quiet>
+                    <sourceFileIncludes>
+                        <include>me/bechberger/condensed/**/*.java</include>
+                        <include>me/bechberger/JFRReader.java</include>
+                        <include>me/bechberger/jfr/**/*.java</include>
+                        <include>me/bechberger/cjfr/**/*.java</include>
+                    </sourceFileIncludes>
+                    <sourceFileExcludes>
+                        <exclude>me/bechberger/jfr/WritingJFRReader*.java</exclude>
+                        <exclude>me/bechberger/jfr/TypeUtil*.java</exclude>
+                        <exclude>me/bechberger/jfr/TypedValueUtil*.java</exclude>
+                        <exclude>me/bechberger/jfr/JFREventTypedValueCombiner*.java</exclude>
+                        <exclude>me/bechberger/jfr/JFREventDeduplication*.java</exclude>
+                        <exclude>me/bechberger/jfr/BasicJFRWriter*.java</exclude>
+                        <exclude>me/bechberger/jfr/cli/commands/**/*.java</exclude>
+                        <exclude>me/bechberger/jfr/cli/agent/**/*.java</exclude>
+                        <exclude>me/bechberger/jfr/cli/query/**/*.java</exclude>
+                        <exclude>me/bechberger/jfr/cli/JFRCLI*.java</exclude>
+                        <exclude>me/bechberger/jfr/Benchmark*.java</exclude>
+                    </sourceFileExcludes>
+                </configuration>
+                <executions><execution><id>attach-javadoc</id><goals><goal>jar</goal></goals></execution></executions>
+            </plugin>
+        </plugins>
+    </build>
+
+    <profiles>
+        <profile>
+            <id>release</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-gpg-plugin</artifactId>
+                        <version>3.2.4</version>
+                        <executions>
+                            <execution>
+                                <id>sign-artifacts</id>
+                                <phase>verify</phase>
+                                <goals><goal>sign</goal></goals>
+                                <configuration>
+                                    <gpgArguments><arg>--pinentry-mode</arg><arg>loopback</arg></gpgArguments>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.sonatype.central</groupId>
+                        <artifactId>central-publishing-maven-plugin</artifactId>
+                        <version>0.10.0</version>
+                        <extensions>true</extensions>
+                        <configuration>
+                            <publishingServerId>ossrh</publishingServerId>
+                            <autoPublish>true</autoPublish>
+                            <waitUntil>published</waitUntil>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+</project>

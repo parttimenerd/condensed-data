@@ -13,7 +13,7 @@ Steps (the version is NOT an argument; it is computed from pom.xml):
   4. Build everything that is published: mvn package (universal, -reader, -jmc jars),
      reduce-jar.py femtojar (compressed jars and the ProGuard "minimal" jar; --no-minimal
      skips ProGuard), then check the jar sizes against SIZE_LIMITS in this script.
-  5. mvn clean deploy -P publication,reader-publication,jmc-publication (Maven Central;
+  5. mvn clean deploy -P publication, then mvn -f publish-reader/pom.xml clean deploy -P release (Maven Central;
      --no-deploy skips it). The pom has no profile called `release`.
   6. git commit "Bump version to x.y.z" and tag vX.Y.Z
   7. git push origin main, git push origin vX.Y.Z   (only these two, never --tags; --no-push skips)
@@ -83,7 +83,8 @@ SIZE_LIMITS = {
 }
 
 # Maven profiles of the publication (there is no profile called `release`).
-PUBLISH_PROFILES = ["publication", "reader-publication", "jmc-publication"]
+PUBLISH_PROFILES = ["publication"]
+READER_POM = "publish-reader/pom.xml"  # condensed-data-reader, its own standalone project (profile `release`)
 DISABLED_PROFILES = ["!jmc-test"]  # as in .github/workflows/release.yml
 CHANGELOG_SECTIONS = ["Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"]
 SNIPPET_ARTIFACTS = ["condensed-data", "condensed-data-reader", "condensed-data-jmc"]
@@ -457,9 +458,18 @@ def deploy(st: State) -> None:
         print("   problem:", p)
     if problems and not st.dry_run:
         raise ReleaseError("publication profiles not usable:\n   " + "\n   ".join(problems))
-    st.run(["mvn", "-B", "-ntp", "clean", "deploy", "-DskipTests",
+    reader_pom = st.root / READER_POM
+    if not reader_pom.exists() or "central-publishing-maven-plugin" not in reader_pom.read_text():
+        raise ReleaseError(f"{READER_POM} is missing or does not use central-publishing-maven-plugin")
+    version = get_pom_version(pom)
+    # condensed-data with its `reader` and `jmc` classifiers, sources, javadoc and signatures
+    st.run(["mvn", "-B", "-ntp", "clean", "deploy", "-Dmaven.test.skip=true",
             "-P" + ",".join(PUBLISH_PROFILES + DISABLED_PROFILES)])
-    st.done["deployed to Central"] = True
+    st.done["deployed to Central"] = True  # point of no return: Central versions are immutable
+    # condensed-data-reader as its own artifact
+    st.run(["mvn", "-B", "-ntp", "-f", READER_POM, "clean", "deploy", "-P", "release",
+            f"-Dreader.version={version}"])
+    st.done["deployed to Central (reader too)"] = True
 
 
 def release_notes(root: Path, version: str) -> str:
@@ -472,8 +482,8 @@ def release_notes(root: Path, version: str) -> str:
         f"| `condensed-data-{version}-reader.jar` | Standalone reader library (no JMC, CLI or agent) |\n"
         f"| `condensed-data-{version}-jmc.jar` | OSGi bundle for JMC |\n"
         "| `condensed-data-minimal.jar` | Smallest CLI/agent jar (femtojar, ZopFli, ProGuard) |\n\n"
-        "Also on Maven Central as `me.bechberger:condensed-data`, `condensed-data-reader` and "
-        "`condensed-data-jmc`. See the [jar guide](https://parttimenerd.github.io/condensed-data/jar-releases/).\n")
+        "Also on Maven Central as `me.bechberger:condensed-data` (with the classifiers `reader` and `jmc`) "
+        "and `me.bechberger:condensed-data-reader`. See the [jar guide](https://parttimenerd.github.io/condensed-data/jar-releases/).\n")
 
 
 def github_release(st: State, version: str, assets: list[Path]) -> None:

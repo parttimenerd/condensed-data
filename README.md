@@ -257,7 +257,7 @@ python3 reduce-jar.py reduce target/condensed-data.jar --list-platforms
 python3 reduce-jar.py reduce target/condensed-data.jar output.jar --platform darwin/aarch64
 
 # Create minimal inflaterless JAR — strips JMC writer, metadata, annotation stubs,
-# then automatically applies femtojar (zopfli + ProGuard): ~2.1 MB → ~360 KB
+# then automatically applies femtojar (zopfli + ProGuard): ~1.8 MB → ~0.6 MB
 python3 reduce-jar.py reduce target/condensed-data.jar output.jar --platform darwin/aarch64 --without-jmc
 
 # Skip femtojar compression (get the raw 846 KB stripped JAR)

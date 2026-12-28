@@ -161,6 +161,14 @@ class RealRepoTest(unittest.TestCase):
             for v in release.snippet_versions(f):
                 self.assertEqual(v, pom_version, f"{f.relative_to(ROOT)} shows {v}")
 
+    def test_reader_pom_publishes_with_the_central_plugin(self):
+        text = (ROOT / release.READER_POM).read_text()
+        for needed in ("central-publishing-maven-plugin", "maven-gpg-plugin", "maven-source-plugin",
+                       "maven-javadoc-plugin", "<publishingServerId>ossrh", "<licenses>", "<developers>", "<scm>"):
+            self.assertIn(needed, text)
+        self.assertNotIn("deploy-file", (ROOT / "pom.xml").read_text())
+        self.assertNotIn("central.sonatype.com/api/v1/publisher/upload", (ROOT / "pom.xml").read_text())
+
     def test_publication_profiles(self):
         problems = release.check_pom_publication((ROOT / "pom.xml").read_text(), "1.0.0")
         self.assertEqual(problems, [])

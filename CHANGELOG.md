@@ -86,6 +86,12 @@ Per-bug detail lives in [BUGS.md](BUGS.md); this file summarizes user-visible ch
   JDK `jfr view`.
 
 ### Fixed
+- The minimal (ProGuard) jars are built again and work: ProGuard gets all JDK modules as library
+  classes and runs on JDK 21. `docs/jar-releases.md` now describes the jars that are really
+  published (the universal, `reader`, `jmc` and minimal jars) with measured sizes.
+- Publishing: `condensed-data` (with the classifiers `reader` and `jmc`) and `condensed-data-reader`
+  are both published to Maven Central with `central-publishing-maven-plugin` (signed, with sources
+  and javadoc); `release.py` does the release (tests, jars, deploy, tag, GitHub release).
 - Unsigned `byte` and `short` fields at their maximum (255 and 65535) no longer abort condensing,
   also in JDK-named events and nested structs.
 - A message type id or reference token above the int range, an I/O error at a message boundary, EOF
