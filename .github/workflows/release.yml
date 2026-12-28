@@ -34,20 +34,6 @@ jobs:
           distribution: ${{ env.JAVA_DISTRO }}
           cache: maven
 
-      - name: Cache femtocli
-        id: cache-femtocli
-        uses: actions/cache@v4
-        with:
-          path: ~/.m2/repository/me/bechberger/util/femtocli
-          key: femtocli-${{ hashFiles('**/femtocli/**') }}-v1
-          restore-keys: femtocli-
-
-      - name: Install femtocli
-        if: steps.cache-femtocli.outputs.cache-hit != 'true'
-        run: |
-          git clone --depth=1 https://github.com/parttimenerd/femtocli.git /tmp/femtocli
-          cd /tmp/femtocli && mvn install -Pminimal -DskipTests -q
-
       - name: Get JMC HEAD SHA
         id: jmc-sha
         run: |

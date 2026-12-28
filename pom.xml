@@ -703,7 +703,7 @@
         <dependency>
             <groupId>me.bechberger.util</groupId>
             <artifactId>femtocli</artifactId>
-            <version>0.4.4</version>
+            <version>0.5.0</version>
         </dependency>
         <dependency>
             <groupId>net.jqwik</groupId>
@@ -753,7 +753,7 @@
         <dependency>
             <groupId>me.bechberger</groupId>
             <artifactId>femtolz4</artifactId>
-            <version>0.2.1</version>
+            <version>0.3.0</version>
         </dependency>
         <dependency>
             <groupId>me.bechberger</groupId>

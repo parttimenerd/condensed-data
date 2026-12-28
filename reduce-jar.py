@@ -407,7 +407,6 @@ def _ensure_femtojar_cli() -> str:
 # ---------------------------------------------------------------------------
 
 FEMTOCLI_GROUP_PATH = "me/bechberger/util/femtocli"
-FEMTOCLI_SOURCE_DIR = os.path.join(os.path.dirname(__file__), "femtocli")
 
 
 def _femtocli_version() -> str:
@@ -418,11 +417,11 @@ def _femtocli_version() -> str:
         with open(pom, encoding="utf-8") as f:
             content = f.read()
     except OSError:
-        return "0.4.1"
+        return "0.5.0"
     m = re.search(
         r"<artifactId>femtocli</artifactId>\s*<version>([^<]+)</version>", content
     )
-    return m.group(1).strip() if m else "0.4.1"
+    return m.group(1).strip() if m else "0.5.0"
 
 
 FEMTOCLI_VERSION = _femtocli_version()
@@ -438,36 +437,16 @@ FEMTOCLI_MINIMAL_M2_JAR = os.path.join(
 FEMTOCLI_CLASS_PREFIX = "me/bechberger/femtocli/"
 
 
-def _ensure_femtocli_minimal_jar() -> str:
-    """Return the path to femtocli-<version>-minimal.jar, building locally if needed."""
+def _ensure_femtocli_minimal_jar() -> Optional[str]:
+    """Return the path to femtocli-<version>-minimal.jar if it is installed, else None.
+
+    femtocli is used as the released artifact of Maven Central only: the minimal classifier is
+    never built from a local clone. When the classifier jar is not available the regular femtocli
+    jar stays in the fat jar (ProGuard shrinks it for the minimal variants).
+    """
     if os.path.exists(FEMTOCLI_MINIMAL_M2_JAR):
         return FEMTOCLI_MINIMAL_M2_JAR
-
-    if not os.path.isdir(FEMTOCLI_SOURCE_DIR):
-        print(
-            f"Error: femtocli minimal jar not found at {FEMTOCLI_MINIMAL_M2_JAR} "
-            f"and no local source at {FEMTOCLI_SOURCE_DIR}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-
-    print(f"femtocli minimal jar not in ~/.m2; building from {FEMTOCLI_SOURCE_DIR} …")
-    result = subprocess.run(
-        ["mvn", "install", "-Pminimal", "-DskipTests", "-q"],
-        cwd=FEMTOCLI_SOURCE_DIR,
-    )
-    if result.returncode != 0:
-        print("Error: mvn install -Pminimal failed for femtocli", file=sys.stderr)
-        sys.exit(result.returncode)
-
-    if not os.path.exists(FEMTOCLI_MINIMAL_M2_JAR):
-        print(
-            f"Error: expected femtocli minimal jar not found after build: "
-            f"{FEMTOCLI_MINIMAL_M2_JAR}",
-            file=sys.stderr,
-        )
-        sys.exit(1)
-    return FEMTOCLI_MINIMAL_M2_JAR
+    return None
 
 
 def _swap_femtocli(input_jar: str, output_jar: str, minimal_jar: str) -> None:
@@ -619,8 +598,12 @@ def cmd_femtojar(args: argparse.Namespace) -> None:
         femtocli_minimal_jar = _ensure_femtocli_minimal_jar()
         swapped_jar = os.path.join(tmpdir, "swapped.jar")
         stripped_jar = os.path.join(tmpdir, "stripped.jar")
-        print("[femtojar] Pre-processing: swapping femtocli minimal classifier …")
-        _swap_femtocli(args.input, swapped_jar, femtocli_minimal_jar)
+        if femtocli_minimal_jar is not None:
+            print("[femtojar] Pre-processing: swapping femtocli minimal classifier …")
+            _swap_femtocli(args.input, swapped_jar, femtocli_minimal_jar)
+        else:
+            print("[femtojar] Pre-processing: no femtocli minimal classifier installed, keeping the Central femtocli jar")
+            shutil.copyfile(args.input, swapped_jar)
         print("[femtojar] Pre-processing: stripping JMC classes …")
         with zipfile.ZipFile(swapped_jar, "r") as zf:
             jmc_reduction = reduce_jmc(swapped_jar, zf)
