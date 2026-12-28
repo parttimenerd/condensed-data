@@ -287,6 +287,7 @@ CONDENSED_DATA_PROGUARD_OPTIONS = [
     # JFR-side reflective targets. CombinerSpec/JFREventCombiner/JFRReduction read
     # record component names; ReducedJFRTypes maps fields by name; JFRHashConfig
     # wrappers are constructed reflectively from raw RecordedObjects.
+    "-keep class me.bechberger.JFRReader { *; }",
     "-keep class me.bechberger.jfr.Configuration { *; }",
     "-keep class me.bechberger.jfr.CombinerSpec* { *; }",
     "-keep class me.bechberger.jfr.JFREventCombiner* { *; }",
@@ -512,6 +513,22 @@ def _inject_unbundled_classes(source_jar: str, output_jar: str) -> None:
     os.replace(tmp, output_jar)
 
 
+def _femtojar_java() -> str:
+    """The java to run femtojar/ProGuard with: a JDK 21 (or 17) if there is one, else `java`.
+
+    ProGuard reads the class files of the JDK it runs on as library classes and cannot read those of
+    the newest JDKs (25): it then does not know java.lang.Exception and writes classes that fail
+    verification. The jars are compiled with --release 21, so a JDK 21 is the one to use.
+    """
+    import glob
+    sdk = os.path.expanduser("~/.sdkman/candidates/java")
+    for home in [os.environ.get("FEMTOJAR_JAVA_HOME"), os.environ.get("JAVA_HOME_21_X64"),
+                 os.environ.get("JAVA_HOME_21_ARM64")] + sorted(glob.glob(sdk + "/21*")):
+        if home and os.path.exists(os.path.join(home, "jmods", "java.base.jmod")):
+            return os.path.join(home, "bin", "java")
+    return "java"
+
+
 def _run_femtojar(
     cli_jar: str,
     input_jar: str,
@@ -528,9 +545,15 @@ def _run_femtojar(
     entries are extracted and re-injected as real zip entries.  Defaults to
     *input_jar*; pass explicitly when input_jar == output_jar (in-place mode).
     """
-    cmd = ["java", "-jar", cli_jar, input_jar, output_jar, "--compression", compression]
+    cmd = [_femtojar_java(), "-jar", cli_jar, input_jar, output_jar, "--compression", compression]
     if proguard:
         cmd.append("--proguard")
+        # all modules of the JDK as library classes (femtojar's default config has only java.base): without
+        # jdk.attach, java.logging, ... ProGuard cannot compute the common superclass of the types in a
+        # multi-catch and writes classes that fail verification
+        jdk_home = os.path.dirname(os.path.dirname(_femtojar_java()))
+        if os.path.isdir(os.path.join(jdk_home, "jmods")):
+            cmd += ["--proguard-options", f"-libraryjars {jdk_home}/jmods(!**.jar;!module-info.class)"]
         for opt in proguard_options:
             cmd += ["--proguard-options", opt]
     if verbose:

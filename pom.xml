@@ -766,7 +766,7 @@
 
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <maven.compiler.release>25</maven.compiler.release>
+        <maven.compiler.release>21</maven.compiler.release>
         <jqwik.version>1.8.2</jqwik.version>
         <assertj.version>3.27.7</assertj.version>
         <error-prone.version>2.42.0</error-prone.version>

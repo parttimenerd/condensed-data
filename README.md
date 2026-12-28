@@ -225,7 +225,7 @@ cjfr print recording.jfr
 
 Requirements
 ------------
-JDK 25+
+JDK 21+
 
 File Format
 -----------

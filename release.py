@@ -42,7 +42,7 @@ Prerequisites:
   * a GPG key whose passphrase works non-interactively: the pom signs with
     `--pinentry-mode loopback`, so either gpg-agent has the passphrase cached (sign something
     once before) or export MAVEN_GPG_PASSPHRASE; the script test-signs before it starts
-  * `gh auth login` (repo + workflow scope), JDK 25+, Python 3.9+, network access
+  * `gh auth login` (repo + workflow scope), JDK 21+, Python 3.9+, network access
 
 Published to Maven Central (group me.bechberger, one version):
   condensed-data:<v>         the universal jar (target/condensed-data.jar), pom, -sources, -javadoc
@@ -79,7 +79,7 @@ SIZE_LIMITS = {
     "reader": 750_000,
     "jmc": 1_600_000,
     "compressed": 1_450_000,
-    "minimal": 1_000_000,
+    "minimal": 700_000,
 }
 
 # Maven profiles of the publication (there is no profile called `release`).
