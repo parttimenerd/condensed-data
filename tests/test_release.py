@@ -206,5 +206,24 @@ class RealRepoTest(unittest.TestCase):
         self.assertEqual(problems, [])
 
 
+
+class SettingsGpgTest(unittest.TestCase):
+    def test_gpg_properties_are_read_from_settings_xml(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as home:
+            (Path(home) / ".m2").mkdir()
+            (Path(home) / ".m2" / "settings.xml").write_text(
+                "<settings><profiles><profile><properties>"
+                "<gpg.executable>gpg2</gpg.executable><gpg.keyname>ABCD1234</gpg.keyname>"
+                "<gpg.passphrase>secret pass</gpg.passphrase>"
+                "</properties></profile></profiles></settings>")
+            old = Path.home
+            Path.home = classmethod(lambda cls: Path(home))
+            try:
+                cfg = release.settings_gpg()
+            finally:
+                Path.home = old
+        self.assertEqual({"executable": "gpg2", "keyname": "ABCD1234", "passphrase": "secret pass"}, cfg)
+
 if __name__ == "__main__":
     unittest.main()

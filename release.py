@@ -361,10 +361,28 @@ def capture(cmd: list, root: Path) -> subprocess.CompletedProcess:
     return subprocess.run([str(c) for c in cmd], cwd=root, text=True, capture_output=True)
 
 
+def settings_gpg() -> dict:
+    """gpg.* properties from ~/.m2/settings.xml: the same ones maven-gpg-plugin reads."""
+    found = {}
+    path = Path.home() / ".m2" / "settings.xml"
+    if path.exists():
+        text = path.read_text()
+        for key in ("passphrase", "keyname", "executable"):
+            m = re.search(rf"<gpg\.{key}>([^<]*)</gpg\.{key}>", text)
+            if m and m.group(1).strip():
+                found[key] = m.group(1).strip()
+    return found
+
+
 def gpg_sign_check() -> tuple[bool, str]:
-    """Sign a dummy text the way maven-gpg-plugin does (loopback pinentry, no tty)."""
-    cmd = ["gpg", "--batch", "--yes", "--pinentry-mode", "loopback", "--clearsign", "-o", os.devnull]
-    pw = os.environ.get("MAVEN_GPG_PASSPHRASE")
+    """Sign a dummy text the way maven-gpg-plugin does (loopback pinentry, no tty, passphrase from
+    MAVEN_GPG_PASSPHRASE or the gpg.passphrase property of settings.xml, key from gpg.keyname)."""
+    cfg = settings_gpg()
+    exe = cfg.get("executable", "gpg")
+    cmd = [exe, "--batch", "--yes", "--pinentry-mode", "loopback", "--clearsign", "-o", os.devnull]
+    if "keyname" in cfg:
+        cmd[1:1] = ["--local-user", cfg["keyname"]]
+    pw = os.environ.get("MAVEN_GPG_PASSPHRASE", cfg.get("passphrase"))
     stdin = "release-check\n"
     if pw is not None:
         cmd[1:1] = ["--passphrase-fd", "3"]
